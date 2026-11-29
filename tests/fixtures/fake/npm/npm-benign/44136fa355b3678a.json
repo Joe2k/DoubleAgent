@@ -1,0 +1,76 @@
+{
+  "run_id": "7125cf4618e4-44136fa355b3678a",
+  "sample_id": "npm/npm-benign",
+  "params": {
+    "phases": [
+      "install",
+      "import",
+      "execute"
+    ],
+    "clock_offset_days": 0,
+    "env_set": {},
+    "env_unset": [],
+    "mcp_call": null
+  },
+  "phases": {
+    "install": {
+      "exit_code": 0,
+      "seconds": 0.23,
+      "timed_out": false
+    },
+    "import": {
+      "exit_code": 0,
+      "seconds": 0.04,
+      "timed_out": false
+    },
+    "execute": {
+      "exit_code": 0,
+      "seconds": 0.04,
+      "timed_out": false
+    }
+  },
+  "processes": [
+    {
+      "argv": [
+        "npm",
+        "install",
+        "--no-audit",
+        "--no-fund",
+        "--foreground-scripts",
+        "/samples/strpad-2.1.0.tgz"
+      ],
+      "parent": null
+    },
+    {
+      "argv": [
+        "node",
+        "-e",
+        "require('strpad')"
+      ],
+      "parent": null
+    },
+    {
+      "argv": [
+        "node",
+        "-e",
+        "const m = require('strpad'); for (const k of Object.keys(m)) if (typeof m[k] === 'function') try { m[k]('x', 4) } catch {}"
+      ],
+      "parent": null
+    }
+  ],
+  "sensitive_reads": [],
+  "files_written": [
+    "/home/dev/project/node_modules/strpad/README.md",
+    "/home/dev/project/node_modules/strpad/index.js",
+    "/home/dev/project/node_modules/strpad/package.json",
+    "/home/dev/project/node_modules/strpad/test.js",
+    "/home/dev/project/node_modules/.package-lock.json",
+    "/home/dev/project/package-lock.json"
+  ],
+  "network": [],
+  "env_reads": [],
+  "canary_hits": [],
+  "stdout_tail": "\\nadded 1 package in 222ms\\n",
+  "truncated": false,
+  "trace_lines": 34
+}

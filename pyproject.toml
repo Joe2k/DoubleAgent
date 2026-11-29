@@ -7,11 +7,12 @@ requires-python = ">=3.14"
 dependencies = [
     "llm-compat[strands]",
     "strands-agents[openai]==1.57.1",
-    "mcp>=1.20",
+    "mcp>=2.1",
     "pydantic>=2.11",
     "python-dotenv>=1.0",
     "polars>=1.44.2",
     "matplotlib>=3.11.2",
+    "regex>=2026.11.25",
 ]
 
 [tool.uv.sources]

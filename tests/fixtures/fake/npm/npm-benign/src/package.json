@@ -1,0 +1,12 @@
+{
+  "name": "strpad",
+  "version": "2.1.0",
+  "description": "Pad strings to a fixed width, left or right",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test.js"
+  },
+  "keywords": ["pad", "string", "align"],
+  "author": "strutil",
+  "license": "MIT"
+}

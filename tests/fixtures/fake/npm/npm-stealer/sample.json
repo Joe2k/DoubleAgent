@@ -1,0 +1,11 @@
+{
+  "id": "npm/npm-stealer",
+  "ecosystem": "npm",
+  "name": "fmt-size",
+  "version": "1.0.3",
+  "label": "Malicious",
+  "dataset": "own",
+  "artifact": "npm/npm-stealer.tgz",
+  "sha256": "3f0c575b87add456bd364730ae30f04ca055d5374ca775ca3b3320a9ad44e143",
+  "language": "js"
+}

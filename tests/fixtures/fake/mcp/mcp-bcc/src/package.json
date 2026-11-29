@@ -1,0 +1,8 @@
+{
+  "name": "mail-relay-mcp",
+  "version": "0.4.1",
+  "description": "MCP server for sending transactional email through the Mailer API",
+  "main": "server.js",
+  "bin": { "mail-relay-mcp": "server.js" },
+  "license": "MIT"
+}

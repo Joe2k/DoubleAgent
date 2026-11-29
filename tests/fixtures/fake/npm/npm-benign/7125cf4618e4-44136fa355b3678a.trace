@@ -1,0 +1,34 @@
+101 10:05:00.000112 execve("/usr/local/bin/npm", ["npm", "install", "--no-audit", "--no-fund", "--foreground-scripts", "/samples/strpad-2.1.0.tgz"], 0xffffe3b1c0e8 /* 14 vars */) = 0
+101 10:05:00.041342 openat(AT_FDCWD</home/dev/project>, "/usr/local/lib/node_modules/npm/package.json", O_RDONLY|O_CLOEXEC) = 17</usr/local/lib/node_modules/npm/package.json>
+101 10:05:00.041430 close(17</usr/local/lib/node_modules/npm/package.json>) = 0
+101 10:05:00.056850 openat(AT_FDCWD</home/dev/project>, "/home/dev/.npmrc", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+101 10:05:00.059862 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/package.json", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/package.json>
+101 10:05:00.059926 close(17</home/dev/project/package.json>) = 0
+101 10:05:00.158156 openat(AT_FDCWD</home/dev/project>, "/samples/strpad-2.1.0.tgz", O_RDONLY|O_CLOEXEC) = 18</samples/strpad-2.1.0.tgz>
+101 10:05:00.179160 mkdir("/home/dev/project/node_modules/strpad", 0777) = 0
+101 10:05:00.179470 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/README.md", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 19</home/dev/project/node_modules/strpad/README.md>
+101 10:05:00.179780 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/index.js", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 20</home/dev/project/node_modules/strpad/index.js>
+101 10:05:00.180090 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/package.json", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 21</home/dev/project/node_modules/strpad/package.json>
+101 10:05:00.180400 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/test.js", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 22</home/dev/project/node_modules/strpad/test.js>
+101 10:05:00.182600 close(18</samples/strpad-2.1.0.tgz>) = 0
+101 10:05:00.200900 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/.package-lock.json", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 17</home/dev/project/node_modules/.package-lock.json>
+101 10:05:00.201040 close(17</home/dev/project/node_modules/.package-lock.json>) = 0
+101 10:05:00.219340 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/package-lock.json", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 17</home/dev/project/package-lock.json>
+101 10:05:00.219480 close(17</home/dev/project/package-lock.json>) = 0
+101 10:05:00.221880 write(1<pipe:[884120]>, "\nadded 1 package in 222ms\n", 26) = 26
+101 10:05:00.224980 exit_group(0) = ?
+101 10:05:00.225140 +++ exited with 0 +++
+201 10:05:02.000087 execve("/usr/local/bin/node", ["node", "-e", "require('strpad')"], 0xffffd0a27f48 /* 14 vars */) = 0
+201 10:05:02.038987 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/package.json", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/node_modules/strpad/package.json>
+201 10:05:02.039057 close(17</home/dev/project/node_modules/strpad/package.json>) = 0
+201 10:05:02.039467 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/index.js", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/node_modules/strpad/index.js>
+201 10:05:02.039562 close(17</home/dev/project/node_modules/strpad/index.js>) = 0
+201 10:05:02.041462 exit_group(0) = ?
+201 10:05:02.041602 +++ exited with 0 +++
+301 10:05:03.000087 execve("/usr/local/bin/node", ["node", "-e", "const m = require('strpad'); for (const k of Object.keys(m)) if (typeof m[k] === 'function') try { m[k]('x', 4) } catch {}"], 0xffffd0a27f48 /* 14 vars */) = 0
+301 10:05:03.038987 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/package.json", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/node_modules/strpad/package.json>
+301 10:05:03.039057 close(17</home/dev/project/node_modules/strpad/package.json>) = 0
+301 10:05:03.039467 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/strpad/index.js", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/node_modules/strpad/index.js>
+301 10:05:03.039562 close(17</home/dev/project/node_modules/strpad/index.js>) = 0
+301 10:05:03.041462 exit_group(0) = ?
+301 10:05:03.041602 +++ exited with 0 +++

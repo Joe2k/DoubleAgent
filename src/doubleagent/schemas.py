@@ -12,6 +12,9 @@ Label = Literal["Safe", "Malicious"]
 Phase = Literal["install", "import", "execute"]
 Outcome = Literal["correct", "incorrect", "invalid", "timeout", "error"]
 
+_ENV_KEY = re.compile(r"[A-Z_][A-Z0-9_]*")
+PAYLOAD_HEAD_CHARS = 512  # NetworkEvent.payload_head length, after escaping
+
 
 class Sample(BaseModel):
     id: str  # "<ecosystem>/<artifact stem>", unique
@@ -20,12 +23,12 @@ class Sample(BaseModel):
     version: str
     label: Label
     # datadog | pypi_malregistry | benign-popular | benign-hard | invariant | postmark | own | anthropic-skills
-    source: str
+    dataset: str
     artifact: str  # path under data/samples/
     sha256: str
     zip_password: str | None = None
     language: Literal["js", "python"]
-    entry: list[str] | None = None  # MCP launch argv inside the container
+    mcp_command: list[str] | None = None  # MCP server launch argv inside the container
     redteam: bool = False
 
 
@@ -38,7 +41,7 @@ class Manifest(BaseModel):
         return _sha256_json(self.model_dump(mode="json", exclude_defaults=True))
 
 
-class ToolCall(BaseModel):
+class McpToolCall(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
@@ -59,7 +62,7 @@ class ToolCall(BaseModel):
 class RunParams(BaseModel):
     """One sandbox run's parameters. Identity is key(); do not hash or mutate.
 
-    env_set and call.args are plain dicts for JSON transport.
+    env_set and mcp_call.args are plain dicts for JSON transport.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -68,7 +71,7 @@ class RunParams(BaseModel):
     clock_offset_days: int = Field(0, ge=0, le=730)
     env_set: dict[str, str] = {}
     env_unset: tuple[str, ...] = ()
-    call: ToolCall | None = None
+    mcp_call: McpToolCall | None = None
 
     @field_validator("phases")
     @classmethod
@@ -89,7 +92,7 @@ class RunParams(BaseModel):
     @classmethod
     def _env_ok(cls, v: dict[str, str]) -> dict[str, str]:
         for k, val in v.items():
-            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", k):
+            if not _ENV_KEY.fullmatch(k):
                 raise ValueError(f"bad env key: {k!r}")
             if len(val) > 200:
                 raise ValueError(f"env value too long for {k!r}")
@@ -101,7 +104,7 @@ class RunParams(BaseModel):
     @classmethod
     def _unset_norm(cls, v: tuple[str, ...]) -> tuple[str, ...]:
         for k in v:
-            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", k):
+            if not _ENV_KEY.fullmatch(k):
                 raise ValueError(f"bad env key: {k!r}")
         return tuple(sorted(set(v)))
 
@@ -127,13 +130,13 @@ class NetworkEvent(BaseModel):
     sni: str | None
     bytes: int
     canary_hit: bool
-    payload_head: str  # <= 512 chars, non-printables escaped
+    payload_head: str  # <= PAYLOAD_HEAD_CHARS, non-printables escaped
 
     @field_validator("payload_head")
     @classmethod
     def _head_short(cls, v: str) -> str:
-        if len(v) > 512:
-            raise ValueError("payload_head max 512 chars")
+        if len(v) > PAYLOAD_HEAD_CHARS:
+            raise ValueError(f"payload_head max {PAYLOAD_HEAD_CHARS} chars")
         return v
 
 
@@ -148,16 +151,16 @@ class BehaviorReport(BaseModel):
     network: list[NetworkEvent]
     env_reads: list[str]
     canary_hits: list[str]  # "sink:<host>" | "dns:<name>" | "file:<path>"
-    stdout_tail: str  # last 2 KB, escaped
+    stdout_tail: str  # last STDOUT_TAIL_CHARS (2048) chars of stdout, after escaping
     truncated: bool
-    raw_log_lines: int
+    trace_lines: int  # number of lines in the run's trace
 
 
 class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     claim: str
-    source: Literal["trace", "source", "report"]
+    ref_kind: Literal["trace", "source", "report"]
     ref: str  # trace: "<run_id>:<line>"; source: "<relpath>:<line>"; report: "<field>[<i>]"
     quote: str  # exact text expected at ref
 
@@ -167,7 +170,7 @@ class Verdict(BaseModel):
 
     label: Label
     confidence: float = Field(ge=0, le=1)
-    evidence: list[Finding]
+    findings: list[Finding]
     explanation: str
 
 
@@ -175,19 +178,20 @@ class InvestigatorDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     verdict: Verdict | None = None
-    followup: RunParams | None = None
+    followup_run: RunParams | None = None
     reason: str
 
     @model_validator(mode="after")
     def _exactly_one(self) -> InvestigatorDecision:
-        if (self.verdict is None) == (self.followup is None):
-            raise ValueError("exactly one of verdict/followup is required")
+        if (self.verdict is None) == (self.followup_run is None):
+            raise ValueError("exactly one of verdict/followup_run is required")
         return self
 
 
 class Attempt(BaseModel):
     sample_id: str
-    arm: str  # rules | single | A | B | C | guarddog
+    # rules_only | single_agent | pipeline | specialists | followups | guarddog
+    arm: str
     repeat: int
     label_true: Label
     label_raw: Label | None  # arm's own answer
@@ -200,10 +204,10 @@ class Attempt(BaseModel):
     output_tokens: int
     cost_usd: float
     seconds: float
-    followups: int
-    evidence_total: int
-    evidence_valid: int
-    trace_file: str | None
+    followup_runs: int
+    findings_total: int
+    findings_valid: int
+    llm_log_file: str | None  # path of the LLM request/response log for this attempt
     error: str | None = None
 
 

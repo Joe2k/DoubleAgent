@@ -18,8 +18,8 @@ src/doubleagent/
   schemas.py   shared contracts (Sample, RunParams, BehaviorReport, Verdict, Attempt, ...)
   runtime.py   shared runtime helpers
   cli.py       `doubleagent` entry point
-  sandbox/     podman sandbox and behavior reports
-  agents/      Strands agents and architectures A, B, C
+  sandbox/     Sandbox protocol, FakeSandbox, MCP server (run_sample, search_trace, ...)
+  agents/      Strands agents: pipeline, specialists, followups
   eval/        dataset, baselines, runner, analysis
 lib/llm-compat/  course LLM record/replay library (path dependency)
 tests/

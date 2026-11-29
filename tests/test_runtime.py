@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 
@@ -10,11 +11,11 @@ from strands.multiagent import GraphBuilder
 from strands.types.exceptions import ContextWindowOverflowException
 
 from doubleagent.runtime import (
-    PROFILES,
+    MODELS,
     BudgetExhausted,
+    FakeModel,
     InvalidOutput,
     Runtime,
-    fake_model,
 )
 from doubleagent.schemas import Verdict
 
@@ -27,13 +28,13 @@ VERDICT = {
 
 
 @tool
-def noop() -> str:
+def do_nothing() -> str:
     """Do nothing."""
     return "ok"
 
 
 @tool
-async def slow() -> str:
+async def sleep_five_seconds() -> str:
     """Sleep for a while."""
     await asyncio.sleep(5)
     return "late"
@@ -41,53 +42,55 @@ async def slow() -> str:
 
 def test_request_limit_raises_budget_exhausted() -> None:
     rt = Runtime(request_limit=2)
-    call = {"name": "noop", "input": {}}
-    model = fake_model([call, call, call, "done"])
-    agent = rt.agent("a", "sys", role="small", tools=[noop], model=model)
+    call = {"name": "do_nothing", "input": {}}
+    model = FakeModel([call, call, call, "done"])
+    agent = rt.agent("a", "sys", model_size="small", tools=[do_nothing], model=model)
     with pytest.raises(BudgetExhausted):
         asyncio.run(rt.invoke(agent, "go", turns=10))
-    assert rt.usage()["requests"] == 2
+    assert rt.usage().requests == 2
 
 
-def test_followup_limit() -> None:
+def test_followup_run_limit() -> None:
     rt = Runtime()
-    rt.use_followup()
-    rt.use_followup()
+    rt.reserve_followup_run()
+    rt.reserve_followup_run()
     with pytest.raises(BudgetExhausted):
-        rt.use_followup()
-    assert rt.usage()["followups"] == 2
+        rt.reserve_followup_run()
+    assert rt.usage().followup_runs == 2
 
 
 def test_usage_counts_fake_calls() -> None:
     rt = Runtime()
-    agent = rt.agent("a", "sys", role="small", model=fake_model(["one", "two"]))
+    agent = rt.agent("a", "sys", model_size="small", model=FakeModel(["one", "two"]))
     asyncio.run(rt.invoke(agent, "first", turns=1))
     asyncio.run(rt.invoke(agent, "second", turns=1))
     usage = rt.usage()
-    assert set(usage) == {
+    assert [f.name for f in dataclasses.fields(usage)] == [
         "requests",
         "input_tokens",
         "output_tokens",
         "cost_usd",
         "seconds",
-        "followups",
-    }
-    assert usage["requests"] == 2
-    assert usage["cost_usd"] == 0
+        "followup_runs",
+    ]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        usage.requests = 0  # ty: ignore[invalid-assignment]
+    assert usage.requests == 2
+    assert usage.cost_usd == 0
 
 
 def test_invalid_structured_output_raises() -> None:
     rt = Runtime()
-    model = fake_model(["not json", "still not json", "nope"])
-    agent = rt.agent("a", "sys", role="large", model=model)
+    model = FakeModel(["not json", "still not json", "nope"])
+    agent = rt.agent("a", "sys", model_size="large", model=model)
     with pytest.raises(InvalidOutput):
         asyncio.run(rt.invoke(agent, "judge", turns=3, structured_output_model=Verdict))
 
 
 def test_structured_output_returned() -> None:
     rt = Runtime()
-    model = fake_model([{"name": "Verdict", "input": VERDICT}])
-    agent = rt.agent("a", "sys", role="large", model=model)
+    model = FakeModel([{"name": "Verdict", "input": VERDICT}])
+    agent = rt.agent("a", "sys", model_size="large", model=model)
     result = asyncio.run(
         rt.invoke(agent, "judge", turns=3, structured_output_model=Verdict)
     )
@@ -96,17 +99,19 @@ def test_structured_output_returned() -> None:
 
 def test_turn_limit_without_output_raises_invalid() -> None:
     rt = Runtime()
-    call = {"name": "noop", "input": {}}
-    model = fake_model([call, call, call])
-    agent = rt.agent("a", "sys", role="large", tools=[noop], model=model)
+    call = {"name": "do_nothing", "input": {}}
+    model = FakeModel([call, call, call])
+    agent = rt.agent("a", "sys", model_size="large", tools=[do_nothing], model=model)
     with pytest.raises(InvalidOutput):
         asyncio.run(rt.invoke(agent, "judge", turns=2, structured_output_model=Verdict))
 
 
-def test_task_seconds_raises_timeout() -> None:
-    rt = Runtime(task_seconds=0.2)
-    model = fake_model([{"name": "slow", "input": {}}, "done"])
-    agent = rt.agent("a", "sys", role="small", tools=[slow], model=model)
+def test_deadline_seconds_raises_timeout() -> None:
+    rt = Runtime(deadline_seconds=0.2)
+    model = FakeModel([{"name": "sleep_five_seconds", "input": {}}, "done"])
+    agent = rt.agent(
+        "a", "sys", model_size="small", tools=[sleep_five_seconds], model=model
+    )
     with pytest.raises(TimeoutError):
         asyncio.run(rt.invoke(agent, "go", turns=5))
 
@@ -149,30 +154,30 @@ def test_real_model_accounting_without_network(
             content=f"data: {json.dumps(event)}\n\n",
         )
 
-    trace = tmp_path / "trace.jsonl"
+    llm_log = tmp_path / "llm_log.jsonl"
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    monkeypatch.setenv("LLM_RECORD_FILE", str(trace))
+    monkeypatch.setenv("LLM_RECORD_FILE", str(llm_log))
     monkeypatch.setattr(
         httpx, "AsyncHTTPTransport", lambda *a, **k: httpx.MockTransport(respond)
     )
     rt = Runtime()
-    agent = rt.agent("a", "sys", role="small")
+    agent = rt.agent("a", "sys", model_size="small")
     asyncio.run(rt.invoke(agent, "first", turns=1))
     asyncio.run(rt.invoke(agent, "second", turns=1))
 
     usage = rt.usage()
-    assert usage["requests"] == 2
-    assert (usage["input_tokens"], usage["output_tokens"]) == (40, 20)
-    assert usage["cost_usd"] == pytest.approx(0.02)
-    assert bodies[0]["model"] == PROFILES["small"]
+    assert usage.requests == 2
+    assert (usage.input_tokens, usage.output_tokens) == (40, 20)
+    assert usage.cost_usd == pytest.approx(0.02)
+    assert bodies[0]["model"] == MODELS["small"]
     assert bodies[0]["provider"] == {"data_collection": "deny"}
-    assert len(trace.read_text().splitlines()) == 2
+    assert len(llm_log.read_text().splitlines()) == 2
 
 
 def _history_then_overflow(limit: int) -> tuple[Runtime, Agent]:
     """Three plain turns, then a context overflow that forces a summary call."""
     rt = Runtime(request_limit=limit)
-    model = fake_model(
+    model = FakeModel(
         [
             "one",
             "two",
@@ -182,7 +187,7 @@ def _history_then_overflow(limit: int) -> tuple[Runtime, Agent]:
             "four",
         ]
     )
-    agent = rt.agent("a", "sys", role="small", model=model)
+    agent = rt.agent("a", "sys", model_size="small", model=model)
     for prompt in ("p1", "p2", "p3"):
         asyncio.run(rt.invoke(agent, prompt, turns=1))
     return rt, agent
@@ -192,7 +197,7 @@ def test_summary_call_counts_toward_requests() -> None:
     rt, agent = _history_then_overflow(limit=30)
     asyncio.run(rt.invoke(agent, "p4", turns=2))  # the overflowed call uses a turn
     # 3 turns + overflowing call + summary + retried call
-    assert rt.usage()["requests"] == 6
+    assert rt.usage().requests == 6
     assert any("summary" in str(m["content"]) for m in agent.messages)
 
 
@@ -200,82 +205,102 @@ def test_summary_call_can_exhaust_budget() -> None:
     rt, agent = _history_then_overflow(limit=4)
     with pytest.raises(BudgetExhausted):
         asyncio.run(rt.invoke(agent, "p4", turns=2))
-    assert rt.usage()["requests"] == 4
+    assert rt.usage().requests == 4
 
 
 def test_followup_overrun_in_tool_ends_verdict() -> None:
     rt = Runtime()
 
     @tool
-    def rerun() -> str:
+    def order_followup_run() -> str:
         """Order a follow-up sandbox run."""
-        rt.use_followup()
+        rt.reserve_followup_run()
         return "report"
 
-    call = {"name": "rerun", "input": {}}
-    model = fake_model([call, call, call, "done"])
-    agent = rt.agent("a", "sys", role="small", tools=[rerun], model=model)
+    call = {"name": "order_followup_run", "input": {}}
+    model = FakeModel([call, call, call, "done"])
+    agent = rt.agent(
+        "a", "sys", model_size="small", tools=[order_followup_run], model=model
+    )
     with pytest.raises(BudgetExhausted, match="follow-up"):
         asyncio.run(rt.invoke(agent, "go", turns=10))
-    assert rt.usage()["followups"] == 2
+    assert rt.usage().followup_runs == 2
 
 
-def test_private_attributes_still_exist() -> None:
-    """Runtime relies on these; a version bump that drops them must fail here."""
+def test_openai_client_private_attribute_still_exists() -> None:
+    """_UsageHookedClient relies on it; a version bump that drops it must fail here."""
     client = llm_compat.AsyncOpenAI(api_key="test-key")
     assert isinstance(getattr(client, "_client", None), httpx.AsyncClient), (
         "openai AsyncOpenAI no longer exposes its httpx client as `_client`; "
-        "Runtime._model can no longer attach the usage hook (cost/tokens)"
+        "_UsageHookedClient can no longer attach the usage hook (cost/tokens)"
     )
+
+
+def test_agent_level_output_model_is_enforced() -> None:
+    """An output model given to agent() is checked by invoke() without repeating it."""
     rt = Runtime()
+    call = {"name": "do_nothing", "input": {}}
     agent = rt.agent(
-        "a", "sys", role="small", structured_output_model=Verdict, model=fake_model([])
+        "a",
+        "sys",
+        model_size="large",
+        tools=[do_nothing],
+        structured_output_model=Verdict,
+        model=FakeModel([call, call, call]),
     )
-    assert getattr(agent, "_default_structured_output_model", None) is Verdict, (
-        "strands Agent renamed `_default_structured_output_model`; Runtime.invoke "
-        "would stop raising InvalidOutput for agent-level structured output"
-    )
+    with pytest.raises(InvalidOutput):
+        asyncio.run(rt.invoke(agent, "judge", turns=2))
 
 
-def test_guard_deadline_applies_to_graph() -> None:
-    rt = Runtime(task_seconds=0.2)
-    model = fake_model([{"name": "slow", "input": {}}, "done"])
+def test_run_with_limits_deadline_applies_to_graph() -> None:
+    rt = Runtime(deadline_seconds=0.2)
+    model = FakeModel([{"name": "sleep_five_seconds", "input": {}}, "done"])
     builder = GraphBuilder()
-    builder.add_node(rt.agent("a", "sys", role="small", tools=[slow], model=model), "a")
+    builder.add_node(
+        rt.agent(
+            "a", "sys", model_size="small", tools=[sleep_five_seconds], model=model
+        ),
+        "a",
+    )
     graph = builder.build()
     with pytest.raises(TimeoutError):
-        asyncio.run(rt.guard(graph.invoke_async("go")))
+        asyncio.run(rt.run_with_limits(graph.invoke_async("go")))
 
 
-def test_guard_followup_overrun_in_graph() -> None:
+def test_run_with_limits_followup_overrun_in_graph() -> None:
     rt = Runtime()
 
     @tool
-    def rerun() -> str:
+    def order_followup_run() -> str:
         """Order a follow-up sandbox run."""
-        rt.use_followup()
+        rt.reserve_followup_run()
         return "report"
 
-    call = {"name": "rerun", "input": {}}
-    model = fake_model([call, call, call, "done"])
+    call = {"name": "order_followup_run", "input": {}}
+    model = FakeModel([call, call, call, "done"])
     builder = GraphBuilder()
     builder.add_node(
-        rt.agent("a", "sys", role="small", tools=[rerun], model=model), "a"
+        rt.agent(
+            "a", "sys", model_size="small", tools=[order_followup_run], model=model
+        ),
+        "a",
     )
     graph = builder.build()
     with pytest.raises(BudgetExhausted, match="follow-up"):
-        asyncio.run(rt.guard(graph.invoke_async("go")))
+        asyncio.run(rt.run_with_limits(graph.invoke_async("go")))
 
 
-def test_guard_request_limit_in_graph() -> None:
+def test_run_with_limits_request_limit_in_graph() -> None:
     rt = Runtime(request_limit=1)
-    call = {"name": "noop", "input": {}}
-    model = fake_model([call, "done"])
+    call = {"name": "do_nothing", "input": {}}
+    model = FakeModel([call, "done"])
     builder = GraphBuilder()
-    builder.add_node(rt.agent("a", "sys", role="small", tools=[noop], model=model), "a")
+    builder.add_node(
+        rt.agent("a", "sys", model_size="small", tools=[do_nothing], model=model), "a"
+    )
     graph = builder.build()
     with pytest.raises(BudgetExhausted, match="request limit"):
-        asyncio.run(rt.guard(graph.invoke_async("go")))
+        asyncio.run(rt.run_with_limits(graph.invoke_async("go")))
 
 
 def test_usage_tolerates_null_fields() -> None:
@@ -283,21 +308,21 @@ def test_usage_tolerates_null_fields() -> None:
     body = {"usage": {"input_tokens": None, "output_tokens": 3, "cost": None}}
     asyncio.run(rt._record_usage(httpx.Response(200, json=body)))
     usage = rt.usage()
-    assert (usage["input_tokens"], usage["output_tokens"], usage["cost_usd"]) == (
+    assert (usage.input_tokens, usage.output_tokens, usage.cost_usd) == (
         0,
         3,
         0,
     )
 
 
-def test_guard_rejects_expired_deadline() -> None:
-    rt = Runtime(task_seconds=0)
+def test_run_with_limits_rejects_expired_deadline() -> None:
+    rt = Runtime(deadline_seconds=0)
 
     async def instant() -> str:
         return "never runs"
 
     with pytest.raises(TimeoutError):
-        asyncio.run(rt.guard(instant()))
+        asyncio.run(rt.run_with_limits(instant()))
 
 
 def test_transient_502_is_retried_and_not_accounted(
@@ -356,11 +381,25 @@ def test_transient_502_is_retried_and_not_accounted(
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", transport)
     monkeypatch.setattr(httpx._client, "AsyncHTTPTransport", transport)
     rt = Runtime()
-    result = asyncio.run(rt.invoke(rt.agent("a", "sys", role="small"), "go", turns=1))
+    result = asyncio.run(
+        rt.invoke(rt.agent("a", "sys", model_size="small"), "go", turns=1)
+    )
 
     assert result.stop_reason == "end_turn"
     assert sent == 2
     usage = rt.usage()
-    assert usage["requests"] == 1
-    assert (usage["input_tokens"], usage["output_tokens"]) == (20, 10)
-    assert usage["cost_usd"] == pytest.approx(0.01)
+    assert usage.requests == 1
+    assert (usage.input_tokens, usage.output_tokens) == (20, 10)
+    assert usage.cost_usd == pytest.approx(0.01)
+
+
+def test_model_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOUBLEAGENT_MODEL_SMALL", "openai/gpt-oss-safeguard-20b")
+    monkeypatch.setenv("DOUBLEAGENT_MODEL_LARGE", " ")
+    rt = Runtime()
+    assert (
+        rt._openrouter_model("small").config["model_id"]
+        == "openai/gpt-oss-safeguard-20b"
+    )
+    assert rt._openrouter_model("large").config["model_id"] == MODELS["large"]
+    assert rt.models_used == {"openai/gpt-oss-safeguard-20b", MODELS["large"]}

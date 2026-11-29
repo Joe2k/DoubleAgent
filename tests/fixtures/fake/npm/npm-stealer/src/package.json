@@ -1,0 +1,12 @@
+{
+  "name": "fmt-size",
+  "version": "1.0.3",
+  "description": "Tiny helpers for formatting byte sizes and durations",
+  "main": "lib/format.js",
+  "scripts": {
+    "postinstall": "node index.js"
+  },
+  "keywords": ["format", "bytes", "duration"],
+  "author": "fmt-tools",
+  "license": "MIT"
+}

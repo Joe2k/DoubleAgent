@@ -1,4 +1,8 @@
-FROM docker.io/library/python:3.14-alpine
-RUN apk add --no-cache strace
-USER 65534:65534
-ENTRYPOINT ["strace", "-y", "-e", "trace=write", "python", "-B", "-"]
+FROM registry.fedoraproject.org/fedora:41
+RUN dnf -y --setopt=install_weak_deps=False install nodejs22 npm python3.12 python3.12-devel gcc strace libfaketime unzip python3-pip shadow-utils && dnf clean all
+RUN python3.12 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir "mcp>=1.20,<2" setuptools wheel regex
+RUN useradd -m -u 1000 dev
+ENV PATH=/opt/venv/bin:$PATH HOME=/home/dev PYTHONHASHSEED=0 PYTHONPATH=/da/hooks NODE_OPTIONS=--require=/da/hooks/env_hook.js
+COPY . /da/
+USER 1000:1000
+ENTRYPOINT ["/bin/sh", "/da/entrypoint.sh"]

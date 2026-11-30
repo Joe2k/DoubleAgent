@@ -34,7 +34,7 @@ write(3</tmp/good>, "c", 1) = 1
 )
 def test_observed_fixture(tmp_path):
     require_rootless_podman()
-    image_dir = Path(FIXTURE).parent / "image"
+    image_dir = Path(FIXTURE).parent / "smoke"
     subprocess.run(
         ["podman", "build", "--arch=arm64", "-t", IMAGE, str(image_dir)], check=True
     )

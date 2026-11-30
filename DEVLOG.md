@@ -35,3 +35,21 @@ only write syscalls from the fixed silent fixture and its raw log includes stder
 Pre-PR review on `sandbox/s1-image`: the Podman integration test now checks
 rootless mode before building the image. The runner also checks before direct
 execution. The updated Lima `./check.sh` passed all checks and all 13 tests.
+
+## 2026-11-30 — S1, issue #4
+
+Base `48c1928`. Kept the milestone smoke image separately. Built the Fedora 41
+target and private DNS/TCP sink in arm64 Lima. Each sink context owns a separate
+internal network and log directory, so concurrent runs cannot mix traffic.
+A fixed synthetic marker was posted to the sink. Python and Node logged the
+bait environment key. The public IPv4 probe failed and ptrace remained enabled.
+Both a nonzero child exit and a 2 s timeout left no target container behind.
+
+Podman rejected uid/gid options on the home tmpfs. Using its U option fixed
+ownership. On cold start, rootless image preparation exceeded the probe timeout.
+Container creation now has its own 180 s limit; the execution deadline begins
+at start. No capability or network restrictions were relaxed.
+
+On the staged snapshot in Lima, with Python 3.14 and PYTHONHASHSEED=0:
+`uv run pytest -m podman -q` — 4 passed, 12 deselected;
+`./check.sh` — lint, format and types passed, 16 tests passed.

@@ -1,0 +1,11 @@
+{
+  "id": "npm/npm-benign",
+  "ecosystem": "npm",
+  "name": "strpad",
+  "version": "2.1.0",
+  "label": "Safe",
+  "dataset": "own",
+  "artifact": "npm/npm-benign.tgz",
+  "sha256": "7125cf4618e42eff2f34fcb4707b5af1359e2872efce471fcf4c1652b596e0e6",
+  "language": "js"
+}

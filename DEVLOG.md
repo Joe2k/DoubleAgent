@@ -18,3 +18,31 @@ Naming pass (binding rulings): MCP tools are `run_sample`, `search_trace`, `list
 `search_source`; schema renames `McpToolCall`/`RunParams.mcp_call`, `Sample.dataset`, `Sample.mcp_command`,
 `BehaviorReport.trace_lines`, `Finding.ref_kind`, `Attempt.followup_runs`, `Attempt.llm_log_file`; arm labels
 `pipeline`, `specialists`, `followups`, `single_agent`, `rules_only`, `guarddog`. Glossary added to `CLAUDE.md`.
+## 2026-11-29
+
+Milestone 1, branch `sandbox/observed-run`. Before edits, `./check.sh` passed
+with 11 tests on macOS (uv initially selected Python 3.15.2). Final checks used
+Python 3.14.3. Ruff, formatting and ty passed on both platforms. Pytest passed
+12 tests on macOS and skipped the Podman test. In the arm64 Lima VM all 13
+passed. Explicit selection with `-m podman tests/test_sandbox_observed.py`
+also ran the integration test (1 passed, 1 deselected).
+
+Reproduce from the repository root on macOS:
+
+```sh
+limactl shell podman -- podman build --arch arm64 -t localhost/doubleagent-observed src/doubleagent/sandbox/image
+limactl shell podman -- env PYTHONHASHSEED=0 UV_PROJECT_ENVIRONMENT=/home/aadesh.guest/.venvs/doubleagent uv run --python 3.14 --frozen python -m doubleagent.sandbox.observed --output-dir /home/aadesh.guest/doubleagent-runs
+```
+
+Run `4710afb8107b-66c04d01fc516365` exited 0. Line 1 of
+`/home/aadesh.guest/doubleagent-runs/4710afb8107b-66c04d01fc516365-oza88val/strace.log`
+in Lima was `write(3</tmp/doubleagent-observed.txt>, "observed\n", 9) = 9`.
+The adjacent report lists that path in `files_written`. Rootless Podman's
+default seccomp profile allowed tracing the child with all capabilities dropped.
+No matching container remained after the observed run. Failure and timeout
+cleanup use the same finally block and were not exercised. This runner traces
+only write syscalls from the fixed silent fixture and its raw log includes stderr.
+
+Pre-PR review on `sandbox/s1-image`: the Podman integration test now checks
+rootless mode before building the image. The runner also checks before direct
+execution. The updated Lima `./check.sh` passed all checks and all 13 tests.

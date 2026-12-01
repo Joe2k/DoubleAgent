@@ -24,6 +24,13 @@ class SinkInfo:
     ip: str
     log_dir: Path
     network: str
+    container: str
+
+    def drain(self) -> None:
+        """Stop accepting traffic and wait for the sink to flush its accepted connections."""
+        _podman("stop", "--time=5", self.container)
+        if _podman("wait", self.container) != "0":
+            raise RuntimeError("sink did not finish draining its logs")
 
 
 @dataclass(frozen=True)
@@ -104,7 +111,7 @@ def ensure_sink() -> Generator[SinkInfo]:
                 "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
                 name,
             )
-            yield SinkInfo(ip, Path(directory), network)
+            yield SinkInfo(ip, Path(directory), network, name)
         finally:
             try:
                 _podman("rm", "-f", "--time=0", "--ignore", name)

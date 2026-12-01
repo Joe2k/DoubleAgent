@@ -52,7 +52,7 @@ def test_cache_returns_completed_run_only(tmp_path, monkeypatch):
         log_dir.mkdir(exist_ok=True)
         for name in ("dns.log", "conn.log"):
             (log_dir / name).touch()
-        yield SimpleNamespace(log_dir=log_dir, ip="192.0.2.1")
+        yield SimpleNamespace(log_dir=log_dir, ip="192.0.2.1", drain=lambda: None)
 
     def run(*args, out_dir, **kwargs):
         attempts.append(out_dir)
@@ -83,6 +83,70 @@ def test_cache_returns_completed_run_only(tmp_path, monkeypatch):
     assert len(attempts) == 2
     assert first.phases["execute"].exit_code == 0
     assert first.dir.name == f"{fixture.sha256[:12]}-{params.key()}"
+
+
+@pytest.fixture
+def isolated_phase(tmp_path, monkeypatch):
+    commands = []
+
+    @contextmanager
+    def sink():
+        log_dir = tmp_path / "pending-sink"
+        log_dir.mkdir(exist_ok=True)
+
+        def drain():
+            (log_dir / "conn.log").write_text("final connection\n")
+
+        yield SimpleNamespace(log_dir=log_dir, drain=drain)
+
+    @contextmanager
+    def volume(**kwargs):
+        yield "fake-volume"
+
+    def run(*args, out_dir, env, inputs, **kwargs):
+        commands.append((env["DA_PHASE"], env["DA_MCP_COMMAND"], tuple(inputs)))
+        return runner.podman.ContainerResult(0, False, 0.1)
+
+    monkeypatch.setattr(runner.podman, "scratch_volume", volume)
+    monkeypatch.setattr(runner.podman, "ensure_sink", sink)
+    monkeypatch.setattr(runner.podman, "run_container", run)
+    return commands
+
+
+def test_cache_rejects_changed_launch_command(tmp_path, monkeypatch, isolated_phase):
+    fixture = sample(
+        tmp_path, monkeypatch, "mcp-benign", "mcp", mcp_command=["python", "server.py"]
+    )
+    params = RunParams(phases=("execute",))
+    raw = runner.run_in_sandbox(fixture, params)
+    changed = fixture.model_copy(update={"mcp_command": ["python", "other.py"]})
+    with pytest.raises(ValueError, match="cache provenance"):
+        runner.run_in_sandbox(changed, params)
+    assert runner.run_in_sandbox(fixture, params).dir == raw.dir
+    assert len(isolated_phase) == 1
+
+
+def test_staging_refusal_keeps_offline_followup_phases(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+
+    def unsupported(_sample):
+        raise ValueError("only exact npm versions can be staged")
+
+    monkeypatch.setattr(runner, "prefetch_dependencies", unsupported)
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["install"].exit_code == 1
+    assert raw.phases["import"].exit_code == raw.phases["execute"].exit_code == 0
+    assert [phase for phase, _, _ in isolated_phase] == ["import", "execute"]
+    assert all("/deps" not in inputs for _, _, inputs in isolated_phase)
+    assert "dependency staging failed" in (raw.dir / "stderr.log").read_text()
+
+
+def test_snapshots_the_sink_after_draining(tmp_path, monkeypatch, isolated_phase):
+    fixture = sample(tmp_path, monkeypatch)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
+    assert (raw.dir / "sink/conn.log").read_text() == "final connection\n"
 
 
 def test_artifact_identity_and_location(tmp_path, monkeypatch):

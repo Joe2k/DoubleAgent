@@ -1,0 +1,5 @@
+FROM docker.io/library/python:3.14-alpine
+RUN pip install --no-cache-dir dnslib==0.9.26
+COPY sink.py /sink.py
+USER 1000:1000
+ENTRYPOINT ["python","-I","/sink.py"]

@@ -1,0 +1,231 @@
+"""Host orchestration, isolated phase evidence, and atomic run cache."""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from doubleagent.sandbox import podman, staging
+from doubleagent.schemas import PhaseResult, RunParams, Sample
+
+SAMPLES = Path(__file__).parents[3] / "data" / "samples"
+RUNS = Path(__file__).parents[3] / "runs" / "sandbox"
+DEPS = RUNS.parent / "deps"
+_IMAGE = "localhost/doubleagent-target:latest"
+_MAX_ARTIFACT = 96 * 1024 * 1024
+_ALLOWED_EVIDENCE = re.compile(
+    r"(?:stdout|stderr)\.log|trace\.[a-z]+\.\d+|mcp_tools\.json|env\.log"
+)
+_MAX_EVIDENCE_FILE = 16 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class RawRun:
+    run_id: str
+    dir: Path
+    params: RunParams
+    phases: dict[str, PhaseResult]
+
+
+def artifact_path(sample: Sample) -> Path:
+    root = SAMPLES.resolve()
+    candidate = (root / sample.artifact).resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError("artifact path escapes sample directory")
+    if not candidate.is_file():
+        raise FileNotFoundError(candidate)
+    if candidate.stat().st_size > _MAX_ARTIFACT:
+        raise ValueError("artifact exceeds reader limits")
+    with candidate.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != sample.sha256:
+            raise ValueError("artifact digest mismatch")
+    return candidate
+
+
+def _complete(path: Path, run_id: str) -> bool:
+    try:
+        return json.loads((path / "complete.json").read_text()) == {"run_id": run_id}
+    except OSError, ValueError:
+        return False
+
+
+def _read_run(path: Path, run_id: str, params: RunParams) -> RawRun:
+    data = json.loads((path / "phases.json").read_text())
+    return RawRun(
+        run_id,
+        path,
+        params,
+        {k: PhaseResult.model_validate(v) for k, v in data.items()},
+    )
+
+
+def _copy_evidence(source: Path, dest: Path) -> None:
+    for entry in source.iterdir():
+        if not _ALLOWED_EVIDENCE.fullmatch(entry.name):
+            continue
+        info = entry.lstat()
+        if (
+            not entry.is_file()
+            or entry.is_symlink()
+            or info.st_size > _MAX_EVIDENCE_FILE
+        ):
+            continue
+        name = entry.name
+        target = dest / name
+        with entry.open("rb") as incoming, target.open("ab") as outgoing:
+            shutil.copyfileobj(incoming, outgoing)
+
+
+def prefetch_dependencies(sample: Sample) -> Path:
+    """Stage only validated dependency pins from an isolated metadata read."""
+    with (
+        tempfile.TemporaryDirectory(prefix="da-meta-") as tmp,
+        podman.ensure_sink() as sink,
+    ):
+        output = Path(tmp)
+        result = podman.run_container(
+            _IMAGE,
+            [
+                "/opt/venv/bin/python",
+                "-I",
+                "/da/driver/metadata.py",
+                sample.ecosystem,
+                sample.language,
+            ],
+            out_dir=output,
+            env={"DA_PASSWORD": sample.zip_password or ""},
+            timeout_s=30,
+            sink=sink,
+            inputs={"/input/artifact": artifact_path(sample)},
+        )
+        manifest = output / "dependencies.json"
+        if (
+            result.exit_code != 0
+            or not manifest.is_file()
+            or manifest.stat().st_size > 65536
+        ):
+            raise ValueError("could not read offline dependency metadata")
+        specs = json.loads(manifest.read_bytes())
+        if not isinstance(specs, list):
+            raise TypeError("invalid dependency metadata")
+    return staging.stage_dependencies(specs, DEPS / sample.sha256)
+
+
+def _phases(sample: Sample, params: RunParams) -> tuple[str, ...]:
+    supported = {"skill": {"execute"}, "mcp": {"install", "execute"}}
+    return tuple(
+        p for p in params.phases if p in supported.get(sample.ecosystem, params.phases)
+    )
+
+
+def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
+    params = params or RunParams()
+    artifact = artifact_path(sample)
+    run_id = f"{sample.sha256[:12]}-{params.key()}"
+    RUNS.mkdir(parents=True, exist_ok=True)
+    final = RUNS / run_id
+    lock_path = RUNS / f".{run_id}.lock"
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if _complete(final, run_id):
+            try:
+                cached = _read_run(final, run_id, params)
+            except OSError, ValueError, AttributeError:
+                pass
+            else:
+                if set(cached.phases) == set(_phases(sample, params)):
+                    return cached
+        if final.exists():
+            shutil.rmtree(final)
+        cache_tmp = Path(tempfile.mkdtemp(prefix=f".{run_id}.", dir=RUNS))
+        phases: dict[str, dict] = {}
+        total_deadline = time.monotonic() + 300
+        try:
+            inputs = {"/input/artifact": artifact}
+            if "install" in params.phases and sample.ecosystem != "skill":
+                inputs["/deps"] = prefetch_dependencies(sample)
+            # A distinct mount for every phase; untrusted code can write only to this
+            # disposable output. The private bounded volume carries package state.
+            with (
+                podman.scratch_volume(size_mib=256) as work_volume,
+                podman.ensure_sink() as sink,
+            ):
+                for phase in _phases(sample, params):
+                    phase_out = Path(tempfile.mkdtemp(prefix="da-phase-"))
+                    try:
+                        remaining = total_deadline - time.monotonic()
+                        if remaining <= 0:
+                            result = podman.ContainerResult(None, True, 0.0)
+                        else:
+                            result = podman.run_container(
+                                _IMAGE,
+                                [
+                                    "strace",
+                                    "-ff",
+                                    "-tt",
+                                    "-yy",
+                                    "-s",
+                                    "256",
+                                    "-e",
+                                    "trace=%file,%process,%network,read,write",
+                                    "-o",
+                                    f"/out/trace.{phase}",
+                                    "/da/guard",
+                                    "/da/driver/da-run",
+                                    phase,
+                                    sample.ecosystem,
+                                ],
+                                out_dir=phase_out,
+                                env={
+                                    "DA_PHASE": phase,
+                                    "DA_LANGUAGE": sample.language,
+                                    "DA_SAMPLE_NAME": sample.name,
+                                    "DA_ECOSYSTEM": sample.ecosystem,
+                                    "DA_PASSWORD": sample.zip_password or "",
+                                    "DA_CLOCK_OFFSET_DAYS": str(
+                                        params.clock_offset_days
+                                    ),
+                                    "DA_MCP_COMMAND": json.dumps(sample.mcp_command),
+                                    "DA_MCP_CALL": json.dumps(
+                                        params.mcp_call.model_dump(mode="json")
+                                        if params.mcp_call
+                                        else None
+                                    ),
+                                    "DA_SAMPLE_ENV": json.dumps(params.env_set),
+                                    "DA_ENV_UNSET": json.dumps(params.env_unset),
+                                },
+                                timeout_s=min(120, remaining),
+                                sink=sink,
+                                inputs=inputs,
+                                work_volume=work_volume,
+                            )
+                        _copy_evidence(phase_out, cache_tmp)
+                        phases[phase] = {
+                            "exit_code": result.exit_code,
+                            "seconds": result.seconds,
+                            "timed_out": result.timed_out,
+                        }
+                    finally:
+                        shutil.rmtree(phase_out, ignore_errors=True)
+                # Sink context's private directory is removed at exit, so copy its
+                # regular log files while the context is still alive.
+                sink_dest = cache_tmp / "sink"
+                sink_dest.mkdir()
+                for name in ("dns.log", "conn.log"):
+                    source = sink.log_dir / name
+                    (sink_dest / name).touch()
+                    if source.exists() and source.is_file() and not source.is_symlink():
+                        shutil.copyfile(source, sink_dest / name)
+            (cache_tmp / "phases.json").write_text(json.dumps(phases, sort_keys=True))
+            (cache_tmp / "complete.json").write_text(json.dumps({"run_id": run_id}))
+            os.replace(cache_tmp, final)
+        except BaseException:
+            shutil.rmtree(cache_tmp, ignore_errors=True)
+            raise
+        return _read_run(final, run_id, params)

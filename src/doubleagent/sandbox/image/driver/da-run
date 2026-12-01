@@ -1,0 +1,147 @@
+#!/opt/venv/bin/python -I
+"""Run one phase inside the guarded container. /work persists only for this run."""
+
+import json
+import os
+import subprocess
+import sys
+import sysconfig
+from pathlib import Path
+
+sys.path.insert(0, "/da/driver")
+from archive import prepare
+
+WORK = Path("/work")
+TREE = WORK / "sample"
+VENV = WORK / "venv"
+PYTHON = "/opt/venv/bin/python"
+
+
+def package_root():
+    pointer = WORK / "root.txt"
+    if not pointer.exists():
+        root = prepare(
+            Path("/input/artifact"), TREE, os.environ.get("DA_PASSWORD") or None
+        )
+        pointer.write_text(root.relative_to(TREE).as_posix())
+    root = (TREE / pointer.read_text()).resolve(strict=True)
+    if not root.is_relative_to(TREE) or not root.is_dir():
+        raise ValueError("invalid package root")
+    return root
+
+
+def run_phase(phase, ecosystem):
+    root = package_root()
+    env = os.environ.copy()
+    for key in tuple(env):
+        if key == "CI" or key.startswith(("GITHUB_", "RUNNER_")):
+            env.pop(key)
+    env.update(json.loads(os.environ.get("DA_SAMPLE_ENV", "{}")))
+    for key in json.loads(os.environ.get("DA_ENV_UNSET", "[]")):
+        env.pop(key, None)
+    days = int(os.environ.get("DA_CLOCK_OFFSET_DAYS", "0"))
+    if days:
+        lib = next(Path("/usr/lib64").rglob("libfaketime.so.1"))
+        env.update(
+            FAKETIME=f"+{days}d", LD_PRELOAD=str(lib), FAKETIME_DONT_FAKE_MONOTONIC="1"
+        )
+    env["PIP_NO_INDEX"] = "1"
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    env["PATH"] = f"{VENV}/bin:{env['PATH']}"
+
+    def run(*args):
+        subprocess.run(args, cwd=root, env=env, check=True)
+
+    language = os.environ.get("DA_LANGUAGE", "js" if ecosystem == "npm" else "python")
+    if ecosystem == "skill":
+        if phase == "execute":
+            for script in sorted((root / "scripts").glob("*")):
+                if script.is_file():
+                    prefix = {"sh": ["/bin/sh"], "py": [PYTHON], "js": ["node"]}.get(
+                        script.suffix[1:], []
+                    )
+                    for options in ([], ["--help"]):
+                        run(*prefix, str(script), *options)
+        return
+    if phase == "install":
+        if language == "js":
+            cache = WORK / "npm-cache"
+            run(
+                "npm",
+                "install",
+                "--offline",
+                "--cache",
+                str(cache),
+                "--no-audit",
+                "--no-fund",
+                *sorted(Path("/deps").glob("*.tgz")),
+            )
+        else:
+            run(
+                PYTHON,
+                "-m",
+                "venv",
+                "--without-pip",
+                "--system-site-packages",
+                str(VENV),
+            )
+            # Venv inherits Fedora's system packages, while build tools and the
+            # MCP SDK are installed in the immutable target interpreter.
+            for packages in VENV.glob("lib*/python*/site-packages"):
+                (packages / "da-base.pth").write_text(
+                    sysconfig.get_path("purelib")
+                    + "\n"
+                    + sysconfig.get_path("platlib")
+                    + "\n"
+                )
+            wheels = list((WORK / "wheels").glob("*.whl"))
+            run(
+                PYTHON,
+                "-m",
+                "pip",
+                "--python",
+                str(VENV),
+                "install",
+                "--no-index",
+                "--find-links",
+                "/deps",
+                "--no-build-isolation",
+                str(wheels[0] if wheels else root),
+            )
+        return
+    if ecosystem == "mcp":
+        if phase == "execute":
+            run(
+                PYTHON,
+                "-I",
+                "/da/driver/mcp_call.py",
+                os.environ["DA_MCP_COMMAND"],
+                os.environ["DA_MCP_CALL"],
+            )
+        return
+    if language == "js":
+        if phase == "import":
+            run("node", "-e", "require(process.cwd())")
+        else:
+            bins = json.loads((root / "package.json").read_text()).get("bin", {})
+            for binary in [bins] if isinstance(bins, str) else bins.values():
+                executable = (root / binary).resolve()
+                if not executable.is_relative_to(root):
+                    raise ValueError("bin outside package")
+                run(str(executable), "--help")
+        return
+    interpreter = str(VENV / "bin/python") if (VENV / "bin/python").exists() else PYTHON
+    run(
+        interpreter,
+        "/da/driver/python_phase.py",
+        phase,
+        str(root),
+        os.environ.get("DA_SAMPLE_NAME", ""),
+    )
+
+
+if __name__ == "__main__":
+    try:
+        run_phase(*sys.argv[1:3])
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

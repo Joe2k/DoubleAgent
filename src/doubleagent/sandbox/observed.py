@@ -42,7 +42,7 @@ def run_fixture(output_dir: Path) -> tuple[BehaviorReport, Path]:
         name="write_fixture",
         version="1",
         label="Safe",
-        source="own",
+        dataset="own",
         artifact=FIXTURE.name,
         sha256=hashlib.sha256(source).hexdigest(),
         language="python",
@@ -112,7 +112,7 @@ def run_fixture(output_dir: Path) -> tuple[BehaviorReport, Path]:
         canary_hits=[],
         stdout_tail=result.stdout[-2048:].decode(errors="backslashreplace"),
         truncated=False,
-        raw_log_lines=len(trace.splitlines()),
+        trace_lines=len(trace.splitlines()),
     )
     (attempt / "report.json").write_text(report.model_dump_json(indent=2) + "\n")
     return report, trace_path

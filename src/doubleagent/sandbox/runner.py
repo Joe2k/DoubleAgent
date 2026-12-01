@@ -58,8 +58,13 @@ def _completion(path: Path, run_id: str) -> dict[str, str] | None:
     return marker
 
 
-def _complete(path: Path, run_id: str) -> bool:
-    return _completion(path, run_id) is not None
+def _complete(path: Path, run_id: str, sample: Sample) -> bool:
+    marker = _completion(path, run_id)
+    return (
+        marker is not None
+        and marker.get("sample_key") == _sample_key(sample)
+        and isinstance(marker.get("params_key"), str)
+    )
 
 
 def _fingerprint(data: dict) -> str:

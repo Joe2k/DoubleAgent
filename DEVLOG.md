@@ -248,3 +248,17 @@ installed and imported both pinned dependencies with empty target DNS
 logs. The npm run `bb1868b12591-44136fa355b3678a` printed
 `OFFLINE_NPM_OK`. The PyPI run `d43426d72e3b-44136fa355b3678a`
 printed `OFFLINE_PYPI_OK`.
+
+### S4 review follow-up
+
+The real reader streams source lines and caps read and search responses at
+64 KiB, including the reader's JSON envelope. A truncation notice marks
+the limit. Lines returned before the notice retain their exact text and
+evidence references. Cache-backed trace and tool-list lookups verify the
+sample provenance after a server restart.
+
+Both regressions failed before the fixes. In arm64 Lima, the focused
+reader and runner tests passed 10 and deselected 4. After rebuilding the
+target image, `./check.sh` passed lint, formatting, types, and 73 tests.
+`uv run pytest -m podman -q tests/sandbox/test_reader_stdio_podman.py
+tests/sandbox/test_run_boundaries.py` passed all 3 selected tests.

@@ -1,0 +1,6 @@
+09:00:00.000001 execve("/bin/true", ["true"], 0xffff /* 3 vars */) = 0
+09:00:00.000002 openat(AT_FDCWD</tmp/sample>, "/usr/lib/libc.so", O_RDONLY) = 3</usr/lib/libc.so>
+09:00:00.000003 openat(AT_FDCWD</tmp/sample>, "/usr/share/locales", O_RDONLY) = 3</usr/share/locales>
+09:00:00.000004 openat(AT_FDCWD</tmp/sample>, "node_modules/simple/package.json", O_RDONLY) = 4</tmp/sample/node_modules/simple/package.json>
+09:00:00.000005 openat(AT_FDCWD</tmp/sample>, "/etc/shadow", O_RDONLY) = -1 EACCES (Permission denied)
+09:00:00.000006 +++ exited with 0 +++

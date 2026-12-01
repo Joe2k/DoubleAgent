@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from doubleagent.sandbox import runner
+from doubleagent.sandbox import report, runner
 from doubleagent.schemas import RunParams, Sample
 
 pytestmark = [
@@ -55,6 +55,9 @@ if os.getenv("DA_FIXTURE_PING") == "yes":
     raw = runner.run_in_sandbox(sample, first_params)
     assert raw.phases["execute"].exit_code == 0, (raw.dir / "stderr.log").read_text()
     assert "probe.example" in (raw.dir / "sink/dns.log").read_text()
+    assert any(
+        event.dns == "probe.example" for event in report.build(raw, sample).network
+    )
     output = (raw.dir / "stdout.log").read_text()
     assert "BAIT True" in output
     later = runner.run_in_sandbox(
@@ -72,6 +75,9 @@ if os.getenv("DA_FIXTURE_PING") == "yes":
         and int(second.split()[1]) - int(output.split()[1]) >= 29 * 86400
     )
     assert (later.dir / "sink/conn.log").read_text() == ""
+    assert not any(
+        event.dns == "probe.example" for event in report.build(later, sample).network
+    )
 
     def no_execution(*args, **kwargs):
         pytest.fail("cache hit started another phase")

@@ -1,5 +1,8 @@
 const fs = require("node:fs");
 process.env = new Proxy(process.env, {
+  set(target, key, value) {
+    return Reflect.set(target, key, value);
+  },
   get(target, key) {
     if (typeof key === "string") {
       try {

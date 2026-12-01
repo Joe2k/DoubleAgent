@@ -2,14 +2,20 @@
 
 import importlib.util
 import json
+import re
 import sys
 import time
+from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 
 MAX_PATTERN_CHARS = 200
 MAX_RESULTS = 50
 MAX_LINES = 200
 MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_RESPONSE_BYTES = 64 * 1024
+_LIMIT_NOTICE = "[truncated: source response exceeds 65536 bytes]"
+_CONTROLS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 SEARCH_SECONDS = 2.0
 _PATH_ERRORS = (OSError, ValueError)
 _REQUEST_ERRORS = (KeyError, OSError, ValueError, TypeError, RuntimeError)
@@ -41,34 +47,57 @@ def source_files(root: Path) -> list[tuple[str, Path]]:
     return result
 
 
-def lines(path: Path) -> list[str]:
+def raw_lines(path: Path) -> Iterator[bytes]:
     if path.stat().st_size > MAX_FILE_BYTES:
         raise ValueError("source file exceeds reader limit")
     with path.open("rb") as stream:
-        return [
-            "".join(
-                c
-                if c == "\t" or ord(c) >= 0x20 and ord(c) != 0x7F
-                else f"\\x{ord(c):02x}"
-                for c in raw.removesuffix(b"\n")
-                .removesuffix(b"\r")
-                .decode("utf-8", errors="backslashreplace")
-            )
-            for raw in stream
-        ]
+        yield from stream
+
+
+def display(raw: bytes) -> str:
+    line = (
+        raw.removesuffix(b"\n")
+        .removesuffix(b"\r")
+        .decode("utf-8", errors="backslashreplace")
+    )
+    return _CONTROLS.sub(lambda match: f"\\x{ord(match[0]):02x}", line)
+
+
+def bounded_response(rows: Iterator[str]) -> list[str]:
+    # Reserve the notice and JSON envelope. Each row uses at most two extra
+    # bytes for a list separator or an escaped newline in a read response.
+    remaining = MAX_RESPONSE_BYTES - len(json.dumps(_LIMIT_NOTICE)) - 32
+    result = []
+    for row in rows:
+        if len(row) > remaining:
+            result.append(_LIMIT_NOTICE)
+            break
+        size = len(json.dumps(row)) + 2
+        if size > remaining:
+            result.append(_LIMIT_NOTICE)
+            break
+        remaining -= size
+        result.append(row)
+    return result
 
 
 def read(root: Path, rel: str, start: int, end: int) -> str:
     if start < 1 or end < start:
         raise ValueError("bad line range")
-    rows = lines(safe_file(root, rel))
-    if start > max(len(rows), 1):
-        raise ValueError("start beyond EOF")
-    stop = min(end, start + MAX_LINES - 1, len(rows))
-    output = [f"{n}: {rows[n - 1]}" for n in range(start, stop + 1)]
-    if stop < len(rows):
-        output.append(f"[truncated: file has {len(rows)} lines]")
-    return "\n".join(output)
+    path = safe_file(root, rel)
+    stop = min(end, start + MAX_LINES - 1)
+
+    def selected() -> Iterator[str]:
+        total = 0
+        for total, raw in enumerate(raw_lines(path), 1):
+            if start <= total <= stop:
+                yield f"{total}: {display(raw)}"
+        if start > max(total, 1):
+            raise ValueError("start beyond EOF")
+        if stop < total:
+            yield f"[truncated: file has {total} lines]"
+
+    return "\n".join(bounded_response(selected()))
 
 
 def search(root: Path, pattern: str) -> list[str]:
@@ -81,21 +110,22 @@ def search(root: Path, pattern: str) -> list[str]:
     except regex.error as exc:
         raise ValueError(f"invalid regex: {exc}") from exc
     deadline = time.monotonic() + SEARCH_SECONDS
-    found = []
-    for label, path in source_files(root):
-        for number, line in enumerate(lines(path), 1):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ValueError("pattern timed out")
-            try:
-                match = rx.search(line, timeout=remaining)
-            except TimeoutError as exc:
-                raise ValueError("pattern timed out") from exc
-            if match:
-                found.append(f"{label}:{number}: {line}")
-                if len(found) >= MAX_RESULTS:
-                    return found
-    return found
+
+    def matches() -> Iterator[str]:
+        for label, path in source_files(root):
+            for number, raw in enumerate(raw_lines(path), 1):
+                line = display(raw)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("pattern timed out")
+                try:
+                    match = rx.search(line, timeout=remaining)
+                except TimeoutError as exc:
+                    raise ValueError("pattern timed out") from exc
+                if match:
+                    yield f"{label}:{number}: {line}"
+
+    return bounded_response(islice(matches(), MAX_RESULTS))
 
 
 def handle(request: dict) -> object:

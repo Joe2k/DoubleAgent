@@ -54,14 +54,12 @@ class RealSandbox(Sandbox):
         directory = self._runs.get(run_id)
         if directory is None:
             # A deterministic cached run may be searched in a new server process.
-            matches = list(runner.RUNS.glob(f"{run_id}"))
-            if (
-                not any(s.sha256[:12] == run_id[:12] for s in self.samples.values())
-                or len(matches) != 1
-                or not runner._complete(matches[0], run_id)
+            directory = runner.RUNS / run_id
+            if not any(
+                s.sha256[:12] == run_id[:12] and runner._complete(directory, run_id, s)
+                for s in self.samples.values()
             ):
                 raise BadRequest(f"unknown run_id: {run_id}")
-            directory = matches[0]
         return report.search_trace(directory, pattern)
 
     def list_files(self, sample_id: str) -> list[str]:
@@ -86,7 +84,7 @@ class RealSandbox(Sandbox):
         run_id = f"{sample.sha256[:12]}-{RunParams().key()}"
         if directory is None:
             directory = runner.RUNS / run_id
-            if not runner._complete(directory, run_id):
+            if not runner._complete(directory, run_id, sample):
                 return ""
         path = directory / "mcp_tools.json"
         try:

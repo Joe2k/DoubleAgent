@@ -48,11 +48,38 @@ def artifact_path(sample: Sample) -> Path:
     return candidate
 
 
-def _complete(path: Path, run_id: str) -> bool:
+def _completion(path: Path, run_id: str) -> dict[str, str] | None:
     try:
-        return json.loads((path / "complete.json").read_text()) == {"run_id": run_id}
+        marker = json.loads((path / "complete.json").read_text())
     except OSError, ValueError:
-        return False
+        return None
+    if not isinstance(marker, dict) or marker.get("run_id") != run_id:
+        return None
+    return marker
+
+
+def _complete(path: Path, run_id: str) -> bool:
+    return _completion(path, run_id) is not None
+
+
+def _fingerprint(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def _sample_key(sample: Sample) -> str:
+    return _fingerprint(
+        sample.model_dump(
+            mode="json",
+            include={
+                "sha256",
+                "name",
+                "ecosystem",
+                "language",
+                "mcp_command",
+                "zip_password",
+            },
+        )
+    )
 
 
 def _read_run(path: Path, run_id: str, params: RunParams) -> RawRun:
@@ -130,10 +157,20 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
     run_id = f"{sample.sha256[:12]}-{params.key()}"
     RUNS.mkdir(parents=True, exist_ok=True)
     final = RUNS / run_id
+    expected = {
+        "run_id": run_id,
+        "sample_key": _sample_key(sample),
+        "params_key": _fingerprint(
+            params.model_dump(mode="json", exclude_defaults=True)
+        ),
+    }
     lock_path = RUNS / f".{run_id}.lock"
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if _complete(final, run_id):
+        marker = _completion(final, run_id)
+        if marker is not None and "sample_key" in marker and marker != expected:
+            raise ValueError("run ID conflicts with existing cache provenance")
+        if marker == expected:
             try:
                 cached = _read_run(final, run_id, params)
             except OSError, ValueError, AttributeError:
@@ -148,8 +185,20 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
         total_deadline = time.monotonic() + 300
         try:
             inputs = {"/input/artifact": artifact}
-            if "install" in params.phases and sample.ecosystem != "skill":
-                inputs["/deps"] = prefetch_dependencies(sample)
+            if "install" in _phases(sample, params):
+                staging_started = time.monotonic()
+                try:
+                    inputs["/deps"] = prefetch_dependencies(sample)
+                except (ValueError, OSError) as exc:
+                    # Keep later requested phases observable under the same offline boundary.
+                    phases["install"] = PhaseResult(
+                        exit_code=1,
+                        timed_out=False,
+                        seconds=time.monotonic() - staging_started,
+                    ).model_dump()
+                    (cache_tmp / "stderr.log").write_text(
+                        f"install: dependency staging failed: {str(exc)[:1024]}\n"
+                    )
             # A distinct mount for every phase; untrusted code can write only to this
             # disposable output. The private bounded volume carries package state.
             with (
@@ -157,6 +206,8 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                 podman.ensure_sink() as sink,
             ):
                 for phase in _phases(sample, params):
+                    if phase in phases:
+                        continue
                     phase_out = Path(tempfile.mkdtemp(prefix="da-phase-"))
                     try:
                         remaining = total_deadline - time.monotonic()
@@ -213,6 +264,7 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                         }
                     finally:
                         shutil.rmtree(phase_out, ignore_errors=True)
+                sink.drain()
                 # Sink context's private directory is removed at exit, so copy its
                 # regular log files while the context is still alive.
                 sink_dest = cache_tmp / "sink"
@@ -223,7 +275,9 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                     if source.exists() and source.is_file() and not source.is_symlink():
                         shutil.copyfile(source, sink_dest / name)
             (cache_tmp / "phases.json").write_text(json.dumps(phases, sort_keys=True))
-            (cache_tmp / "complete.json").write_text(json.dumps({"run_id": run_id}))
+            (cache_tmp / "complete.json").write_text(
+                json.dumps(expected, sort_keys=True)
+            )
             os.replace(cache_tmp, final)
         except BaseException:
             shutil.rmtree(cache_tmp, ignore_errors=True)

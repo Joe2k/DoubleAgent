@@ -138,3 +138,65 @@ tests/sandbox/test_report.py tests/sandbox/test_rules.py` passed 12.
 The 5,000-byte fixture budget applies to reported observations. The
 shared schema preserves the original parameters in the report, so
 parameters that themselves exceed the budget can make the report larger.
+
+## 2026-11-30 — S4, issue #7
+
+Base `84e61c4` (S3). Verified against PR #20 at
+`bc62fcc09071d004501e46f86e5d6b0750f0e412` in the linked worktree.
+The PR was still open and main was still `2f2401c` at the final refresh.
+
+The real CLI accepts a sample manifest and starts a networkless reader
+on demand. The reader extracts and inspects sources inside Podman.
+`--fixtures` continues to use the shared replay backend and the same
+MCP server. The public stdio test exercises both modes, including
+binary and tab escaping, traversal and symlink rejection, reader
+cleanup, and trace search across a server restart. The test re-records
+its benign report, complete raw trace and source in a temporary replay
+fixture. The broader fixture corpus still uses the shared recordings.
+
+The host formatter initially emitted a Python 3.14-only exception
+form in the reader. The target's Python 3.12 can parse the revised
+driver. Test with the built image to exercise both interpreters.
+
+Reproduce the public demo from the repository root:
+
+```sh
+limactl shell podman -- env PYTHONHASHSEED=0 UV_PROJECT_ENVIRONMENT=/home/aadesh.guest/.venvs/da-track sh -c '
+  cd runs/track-review &&
+  podman build --arch=arm64 -t localhost/doubleagent-target src/doubleagent/sandbox/image &&
+  podman build --arch=arm64 -t localhost/doubleagent-sink src/doubleagent/sandbox/sink &&
+  uv run pytest -m podman -q -s tests/sandbox/test_reader_stdio_podman.py
+'
+```
+
+Lima arm64 with Python 3.14 and `PYTHONHASHSEED=0`: `./check.sh` passed
+lint, formatting, types and 68 tests. The focused reader and shared
+protocol tests passed 27. The final `uv run pytest -m podman -q -s
+tests/sandbox tests/test_sandbox_observed.py` passed 12, deselected 45.
+It printed the exact raw line retrieved by the MCP client:
+
+```text
+d7cecf132083-66c04d01fc516365:1026: 01:14:52.519912 write(1<pipe:[478673]>, "DA_READER_STDIO_DEMO\n", 21) = 21
+```
+
+S2 follow-up verification in the same VM: the downloader checked
+published artifact digests for npm `is-number@7.0.0` and PyPI
+`colorama==0.4.6`. In a temporary pair of benign archives, the S2 runner
+installed and imported both pinned dependencies with empty target DNS
+logs. The npm run `bb1868b12591-44136fa355b3678a` printed
+`OFFLINE_NPM_OK`. The PyPI run `d43426d72e3b-44136fa355b3678a`
+printed `OFFLINE_PYPI_OK`.
+
+### S4 review follow-up
+
+The real reader streams source lines and caps read and search responses at
+64 KiB, including the reader's JSON envelope. A truncation notice marks
+the limit. Lines returned before the notice retain their exact text and
+evidence references. Cache-backed trace and tool-list lookups verify the
+sample provenance after a server restart.
+
+Both regressions failed before the fixes. In arm64 Lima, the focused
+reader and runner tests passed 10 and deselected 4. After rebuilding the
+target image, `./check.sh` passed lint, formatting, types, and 73 tests.
+`uv run pytest -m podman -q tests/sandbox/test_reader_stdio_podman.py
+tests/sandbox/test_run_boundaries.py` passed all 3 selected tests.

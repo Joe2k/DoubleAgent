@@ -115,3 +115,26 @@ before copying logs, so accepted connections finish writing their records.
 The three regression tests failed before the fixes. In arm64 Lima,
 `uv run pytest -q -m 'not podman' tests/sandbox/test_runner.py` passed 5
 and deselected 4. `./check.sh` passed lint, formatting, types, and 55 tests.
+
+## 2026-11-30 — S3, issue #6
+
+Base `6717654` (S2). Built reports from phase traces and the run's private
+sink logs. Search flattens traces in phase and numeric PID order, with
+one continuous one-based line sequence. Skipped overlong records retain
+their line positions. Search enforces the shared pattern, result and time
+limits. The hard rules use sink or DNS delivery and successful writes
+outside the package. A read of planted bait alone fires neither rule.
+
+The 200,000-line fixture stays below 5,000 serialized bytes, sets
+`truncated` and retains the last canary write. Routine `/tmp` writes remain
+in the raw trace and are filtered from the production write summary.
+The Lima follow-up test confirms the first run's sink hostname appears
+only in the first report.
+
+Lima arm64 with Python 3.14 and `PYTHONHASHSEED=0`: `./check.sh` passed
+lint, formatting, types and 64 tests. `uv run pytest -q
+tests/sandbox/test_report.py tests/sandbox/test_rules.py` passed 12.
+`uv run pytest -m podman -q tests/sandbox/test_run_boundaries.py` passed 2.
+The 5,000-byte fixture budget applies to reported observations. The
+shared schema preserves the original parameters in the report, so
+parameters that themselves exceed the budget can make the report larger.

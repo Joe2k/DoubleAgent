@@ -100,6 +100,22 @@ Lima arm64, rootless Podman, Python 3.14, `PYTHONHASHSEED=0`:
   request, benign packages and bounded probes in place of stealer or
   fork-bomb payloads.
 
+### S2 review follow-up
+
+The cache now fingerprints the full artifact identity, execution metadata,
+and run parameters while preserving public run IDs. Conflicting metadata
+is refused so existing evidence references keep their meaning. Cache
+entries created before this change are rebuilt on the next run.
+
+A dependency staging refusal now records a failed install and a diagnostic
+in the raw stderr log. Later requested phases still run offline without
+partial staged dependencies. The runner waits for graceful sink shutdown
+before copying logs, so accepted connections finish writing their records.
+
+The three regression tests failed before the fixes. In arm64 Lima,
+`uv run pytest -q -m 'not podman' tests/sandbox/test_runner.py` passed 5
+and deselected 4. `./check.sh` passed lint, formatting, types, and 55 tests.
+
 ## 2026-11-30 — S3, issue #6
 
 Base `6717654` (S2). Built reports from phase traces and the run's private

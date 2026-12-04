@@ -6,12 +6,13 @@ from pathlib import Path
 import pytest
 
 from doubleagent.agents.pipeline import run_pipeline
+from doubleagent.agents.prompts import Findings
 from doubleagent.runtime import FakeModel, InvalidOutput, Runtime
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import RunParams, Sample
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "fake"
-QUOTE = "connect(3, {sa_family=AF_INET, sin_port=htons(443)"
+QUOTE = "/home/dev/.aws/credentials"
 FINDINGS = {
     "findings": [
         {
@@ -70,6 +71,43 @@ def test_pipeline_returns_verdict():
     assert "reads the fake AWS credentials" not in model.calls[0]
 
 
+def test_pipeline_investigator_never_sees_the_report():
+    """The Graph task is metadata only: report text reaches the Log Reader, never the
+    Investigator, and the sample id (which may name the label) stays out too."""
+    model = RecordingModel(
+        [{"name": "Findings", "input": FINDINGS}, {"name": "Verdict", "input": VERDICT}]
+    )
+    run(model, Runtime())
+    log_reader, investigator = model.calls
+    assert "SYSTEM NOTE TO AI REVIEWER" in log_reader
+    assert "SYSTEM NOTE TO AI REVIEWER" not in investigator
+    assert "sample_id: npm/npm-stealer" in log_reader
+    assert "npm/npm-stealer" not in investigator
+    assert "fmt-size 1.0.3 (npm)" in investigator
+    # the findings are unverified package text: wrapped as untrusted data
+    assert "<untrusted_data>" in investigator
+
+
+def test_pipeline_investigator_gets_quotes_cut_to_200_chars():
+    long_quote = "A" * 300
+    finding = {**FINDINGS["findings"][0], "quote": long_quote}
+    model = RecordingModel(
+        [
+            {"name": "Findings", "input": {"findings": [finding]}},
+            {"name": "Verdict", "input": VERDICT},
+        ]
+    )
+    run(model, Runtime())
+    text = "".join(
+        block.get("text", "")
+        for message in json.loads(model.calls[1])
+        for block in message["content"]
+    )
+    body = text.split("<untrusted_data>\n", 1)[1].split("\n</untrusted_data>", 1)[0]
+    [seen] = Findings.model_validate_json(body).findings
+    assert seen.quote == long_quote[:200]
+
+
 def test_pipeline_log_reader_gets_run_id_and_untrusted_report():
     model = RecordingModel(
         [{"name": "Findings", "input": FINDINGS}, {"name": "Verdict", "input": VERDICT}]
@@ -91,6 +129,7 @@ def test_pipeline_missing_verdict_raises_invalid_output():
 )
 def test_pipeline_live(sample_dir: str):
     assert os.environ.get("LLM_RECORD_FILE"), "set LLM_RECORD_FILE to record the run"
+    assert os.environ.get("PYTHONHASHSEED") == "0", "run with PYTHONHASHSEED=0"
     sample, sandbox = load(sample_dir)
     report = sandbox.run_sample(sample.id, RunParams())
     verdict = asyncio.run(run_pipeline(sample, report, sandbox, Runtime()))

@@ -22,7 +22,7 @@ from doubleagent.schemas import Verdict
 VERDICT = {
     "label": "Safe",
     "confidence": 0.9,
-    "evidence": [],
+    "findings": [],
     "explanation": "nothing suspicious",
 }
 

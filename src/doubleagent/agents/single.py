@@ -2,8 +2,12 @@
 
 from strands.models import Model
 
-from doubleagent.agents.prompts import SINGLE, wrap_untrusted
-from doubleagent.agents.specialists import metadata, source_extras
+from doubleagent.agents.prompts import (
+    SINGLE,
+    sample_metadata_text,
+    source_prompt_extra,
+    wrap_untrusted,
+)
 from doubleagent.agents.tools import (
     followup_run_tool,
     sandbox_client,
@@ -28,9 +32,9 @@ async def run_single_agent(
     `model` is a test hook (e.g. FakeModel).
     """
     prompt = (
-        f"{metadata(sample, report)}\n"
+        f"{sample_metadata_text(sample, report, include_sample_id=True)}\n"
         f"Behavior report:\n{wrap_untrusted(report.model_dump_json())}"
-        f"{source_extras(sample, sandbox)}"
+        f"{source_prompt_extra(sample, sandbox)}"
     )
     with sandbox_client(sandbox) as client:
         agent = runtime.agent(
@@ -45,7 +49,9 @@ async def run_single_agent(
             structured_output_model=Verdict,
             model=model,
         )
-        result = await runtime.invoke(agent, prompt, turns=runtime.request_limit)
+        # One turn more than requests, so running out ends in BudgetExhausted (the
+        # request hook fires first), as in every other arm, not in a turn-limit stop.
+        result = await runtime.invoke(agent, prompt, turns=runtime.request_limit + 1)
     if not isinstance(result.structured_output, Verdict):
         raise InvalidOutput("single agent produced no valid Verdict")
     return result.structured_output

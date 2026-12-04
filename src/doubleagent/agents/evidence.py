@@ -37,8 +37,8 @@ def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bo
     try:
         match f.ref_kind:
             case "trace":
-                samples = tuple({r.run_id.split("-")[0] + "-" for r in reports})
-                return _in_trace(f, sandbox, samples)
+                sample_prefixes = tuple({r.run_id.split("-")[0] + "-" for r in reports})
+                return _in_trace(f, sandbox, sample_prefixes)
             case "source":
                 return _in_source(f, sandbox, {r.sample_id for r in reports})
             case "report":
@@ -92,7 +92,7 @@ def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
         if index is None:
             texts = [value] if isinstance(value, str) else []
         elif isinstance(value, list) and int(index) < len(value):
-            texts = _item_texts(value[int(index)])
+            texts = _report_item_texts(value[int(index)])
         else:
             texts = []
         if any(f.quote in t for t in texts):
@@ -100,7 +100,7 @@ def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
     return False
 
 
-def _item_texts(item: object) -> list[str]:
+def _report_item_texts(item: object) -> list[str]:
     if isinstance(item, BaseModel):
         fields = [v for v in item.model_dump().values() if isinstance(v, str)]
         return [item.model_dump_json(), *fields]

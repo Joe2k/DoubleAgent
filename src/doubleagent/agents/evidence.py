@@ -1,8 +1,10 @@
 """Evidence check: drop findings whose quote is not really at the place they cite.
 
 A finding is valid when its (non-blank) quote is a substring of the text at its ref:
-- trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be one
-  of the reports' runs.
+- trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be a
+  run of a reported sample (it starts with `<sha256[:12]>-` of one of the reports'
+  run_ids), so a verdict may cite a follow-up run the caller has no report for.
+  `search_trace` refuses unknown runs, so made-up ids still fail.
 - source `<relpath>:<line>`: that line as `read_file` returns it.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
   object item (e.g. a `NetworkEvent`) as its JSON or any of its string fields.
@@ -35,7 +37,8 @@ def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bo
     try:
         match f.ref_kind:
             case "trace":
-                return _in_trace(f, sandbox, {r.run_id for r in reports})
+                samples = tuple({r.run_id.split("-")[0] + "-" for r in reports})
+                return _in_trace(f, sandbox, samples)
             case "source":
                 return _in_source(f, sandbox, {r.sample_id for r in reports})
             case "report":
@@ -44,9 +47,9 @@ def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bo
         return False
 
 
-def _in_trace(f: Finding, sandbox: Sandbox, run_ids: set[str]) -> bool:
+def _in_trace(f: Finding, sandbox: Sandbox, sample_prefixes: tuple[str, ...]) -> bool:
     m = _LINE_REF.fullmatch(f.ref)
-    if not m or m[1] not in run_ids:
+    if not m or not m[1].startswith(sample_prefixes):
         return False
     run_id, line = m[1], m[2]
     # ponytail: search returns at most MAX_SEARCH_RESULTS lines, so a quote prefix that

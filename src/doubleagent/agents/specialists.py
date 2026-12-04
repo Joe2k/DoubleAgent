@@ -67,6 +67,17 @@ def metadata(sample: Sample, report: BehaviorReport) -> str:
     )
 
 
+def source_extras(sample: Sample, sandbox: Sandbox) -> str:
+    """Wrapped MCP tools/list output or SKILL.md for prompts; empty for packages."""
+    if sample.ecosystem == "mcp":
+        tool_list = wrap_untrusted(sandbox.mcp_tool_list(sample.id))
+        return f"\nMCP tools/list output:\n{tool_list}"
+    if sample.ecosystem == "skill":
+        skill_md = wrap_untrusted(sandbox.read_file(sample.id, "SKILL.md"))
+        return f"\nSKILL.md:\n{skill_md}"
+    return ""
+
+
 def build_specialists(
     sample: Sample,
     report: BehaviorReport,
@@ -82,13 +93,7 @@ def build_specialists(
         f"{metadata(sample, report)}\n"
         f"Behavior report:\n{wrap_untrusted(report.model_dump_json())}"
     )
-    code_prompt = metadata(sample, report)
-    if sample.ecosystem == "mcp":
-        tool_list = wrap_untrusted(sandbox.mcp_tool_list(sample.id))
-        code_prompt += f"\nMCP tools/list output:\n{tool_list}"
-    if sample.ecosystem == "skill":
-        skill_md = wrap_untrusted(sandbox.read_file(sample.id, "SKILL.md"))
-        code_prompt += f"\nSKILL.md:\n{skill_md}"
+    code_prompt = metadata(sample, report) + source_extras(sample, sandbox)
 
     trace_agent = runtime.agent(
         "trace_analyst",

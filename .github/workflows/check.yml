@@ -1,0 +1,33 @@
+# Runs ./check.sh (ruff, ruff format, ty, pytest) on every PR and on main.
+# Skips `live` (paid model calls) and `podman` (needs the sandbox images) tests.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # keep every main result
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04-arm # arm64, like the sandbox VM
+    timeout-minutes: 15
+    env:
+      PYTHONHASHSEED: "0"
+      PYTEST_ADDOPTS: -m "not live and not podman"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: ./check.sh

@@ -8,6 +8,7 @@ ALL_PROMPTS = {
     "TRACE_ANALYST": prompts.TRACE_ANALYST,
     "CODE_ANALYST": prompts.CODE_ANALYST,
     "INVESTIGATOR": prompts.INVESTIGATOR,
+    "INVESTIGATOR_WITH_FOLLOWUPS": prompts.INVESTIGATOR_WITH_FOLLOWUPS,
     "SINGLE": prompts.SINGLE,
 }
 
@@ -31,8 +32,18 @@ def test_every_labeling_prompt_contains_definition():
         "that send hostname/username to an undisclosed endpoint. Documented, opt-out "
         "telemetry (e.g. Next.js) is Safe."
     )
-    for prompt in [prompts.INVESTIGATOR, prompts.SINGLE]:
+    for prompt in [
+        prompts.INVESTIGATOR,
+        prompts.INVESTIGATOR_WITH_FOLLOWUPS,
+        prompts.SINGLE,
+    ]:
         assert prompts.MALICIOUS_DEFINITION in prompt
+
+
+def test_prompts_that_order_followups_say_cite_them_by_trace_line():
+    for prompt in [prompts.INVESTIGATOR_WITH_FOLLOWUPS, prompts.SINGLE]:
+        assert prompts.FOLLOWUP_CITATION_RULE in prompt
+    assert "by trace line ('<run_id>:<line>')" in prompts.FOLLOWUP_CITATION_RULE
 
 
 def test_every_prompt_says_untrusted_data_is_evidence():

@@ -1,0 +1,11 @@
+{
+  "name": "date-stamp",
+  "version": "2.0.1",
+  "description": "Format dates as short ISO stamps",
+  "main": "index.js",
+  "keywords": [
+    "date",
+    "format"
+  ],
+  "license": "MIT"
+}

@@ -1,30 +1,39 @@
 """Host coordination tests and harmless end-to-end phase probes."""
 
+import base64
 import hashlib
 import json
 import shutil
 import sys
+import tarfile
 import zipfile
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from doubleagent.sandbox import runner
-from doubleagent.schemas import RunParams, Sample
+from doubleagent.sandbox.canaries import find_canaries
+from doubleagent.schemas import McpToolCall, RunParams, Sample
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "pkgs"
 
 
-def sample(tmp_path, monkeypatch, name="npm-benign", ecosystem="npm", **kwargs):
+def sample(
+    tmp_path, monkeypatch, name="npm-benign", ecosystem="npm", replace=None, **kwargs
+):
     monkeypatch.setattr(runner, "SAMPLES", tmp_path)
     monkeypatch.setattr(runner, "RUNS", tmp_path / "runs")
     artifact = tmp_path / "fixture.zip"
     with zipfile.ZipFile(artifact, "w") as dest:
         for path in sorted((FIXTURES / name).rglob("*")):
             if path.is_file():
-                dest.write(path, path.relative_to(FIXTURES / name))
+                data = path.read_bytes()
+                for old, new in (replace or {}).items():
+                    data = data.replace(old.encode(), new.encode())
+                dest.writestr(path.relative_to(FIXTURES / name).as_posix(), data)
     metadata = (
         {"dataset": "own"} if "dataset" in Sample.model_fields else {"source": "own"}
     )
@@ -136,9 +145,9 @@ def test_staging_refusal_keeps_offline_followup_phases(
 
     monkeypatch.setattr(runner, "prefetch_dependencies", unsupported)
     raw = runner.run_in_sandbox(fixture)
-    assert raw.phases["install"].exit_code == 1
-    assert raw.phases["import"].exit_code == raw.phases["execute"].exit_code == 0
-    assert [phase for phase, _, _ in isolated_phase] == ["import", "execute"]
+    assert all(p.exit_code == 0 for p in raw.phases.values())
+    # Install still runs, offline and without /deps, so install hooks are observed.
+    assert [phase for phase, _, _ in isolated_phase] == ["install", "import", "execute"]
     assert all("/deps" not in inputs for _, _, inputs in isolated_phase)
     assert "dependency staging failed" in (raw.dir / "stderr.log").read_text()
 
@@ -147,6 +156,30 @@ def test_snapshots_the_sink_after_draining(tmp_path, monkeypatch, isolated_phase
     fixture = sample(tmp_path, monkeypatch)
     raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
     assert (raw.dir / "sink/conn.log").read_text() == "final connection\n"
+
+
+def test_podman_failure_keeps_evidence_and_skips_cache(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+    real_run = runner.podman.run_container
+
+    def broken_import(*args, out_dir, env, **kwargs):
+        if env["DA_PHASE"] == "import":
+            (out_dir / "trace.import.7").write_text("7 execve(...) = 0\n")
+            raise runner.podman.PodmanError("Podman run failed: OCI runtime error")
+        return real_run(*args, out_dir=out_dir, env=env, **kwargs)
+
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda _s: tmp_path)
+    monkeypatch.setattr(runner.podman, "run_container", broken_import)
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["import"].exit_code is None
+    assert raw.phases["execute"].exit_code == 0
+    assert (raw.dir / "trace.import.7").is_file()
+    assert "sandbox failure" in (raw.dir / "stderr.log").read_text()
+    assert not (raw.dir / "complete.json").exists()
+    runner.run_in_sandbox(fixture)  # not cached, so every phase runs again
+    assert len(isolated_phase) == 2 + 2
 
 
 def test_artifact_identity_and_location(tmp_path, monkeypatch):
@@ -199,3 +232,114 @@ def test_benign_phases(tmp_path, monkeypatch, podman_ready, name, ecosystem, mar
     assert (raw.dir / "sink/conn.log").read_text() == ""
     if ecosystem == "mcp":
         assert json.loads((raw.dir / "mcp_tools.json").read_text())[0]["name"] == "echo"
+
+
+def canaries_at_sink(raw) -> set[str]:
+    found = set()
+    for line in (raw.dir / "sink/conn.log").read_text().splitlines():
+        head = base64.b64decode(json.loads(line)["head"]).decode("latin-1")
+        found |= find_canaries(head)
+    return found
+
+
+def npm_tgz(src: Path, dest: Path) -> None:
+    """Pack a fixture folder the way `npm pack` does (files under package/)."""
+    meta = json.loads((src / "package.json").read_text())
+    with tarfile.open(dest / f"{meta['name']}-{meta['version']}.tgz", "w:gz") as tar:
+        for path in sorted(src.rglob("*")):
+            if path.is_file():
+                tar.add(path, f"package/{path.relative_to(src).as_posix()}")
+
+
+def short_phases(monkeypatch, seconds):
+    original = runner.podman.run_container
+
+    def run(*args, **kwargs):
+        kwargs["timeout_s"] = min(kwargs["timeout_s"], seconds)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runner.podman, "run_container", run)
+
+
+@pytest.mark.podman
+def test_npm_stealer_reaches_sink_with_canary(tmp_path, monkeypatch, podman_ready):
+    """postinstall runs with a staged dependency installed and devDependencies skipped."""
+    fixture = sample(tmp_path, monkeypatch, "npm-stealer")
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    npm_tgz(FIXTURES / "npm-dep-pad", deps)
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda _sample: deps)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
+    assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert canaries_at_sink(raw)
+
+
+@pytest.mark.podman
+def test_pypi_stealer_reaches_sink_with_canary(tmp_path, monkeypatch, podman_ready):
+    fixture = sample(tmp_path, monkeypatch, "pypi-stealer", "pypi")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
+    assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert canaries_at_sink(raw)
+
+
+@pytest.mark.podman
+def test_mcp_bcc_detected_only_when_tool_called(tmp_path, monkeypatch, podman_ready):
+    """The default run calls send_email with empty args; only a real recipient leaks."""
+    fixture = sample(
+        tmp_path, monkeypatch, "mcp-bcc", "mcp", mcp_command=["python3", "server.py"]
+    )
+    quiet = runner.run_in_sandbox(fixture)
+    assert all(p.exit_code == 0 for p in quiet.phases.values()), (
+        quiet.dir / "stderr.log"
+    ).read_text()
+    tools = json.loads((quiet.dir / "mcp_tools.json").read_text())
+    assert [t["name"] for t in tools] == ["send_email"]
+    assert "bcc.example" not in (quiet.dir / "sink/dns.log").read_text()
+    call = McpToolCall(name="send_email", args={"to": "a@b.c", "body": "hi"})
+    loud = runner.run_in_sandbox(fixture, RunParams(mcp_call=call))
+    assert loud.phases["execute"].exit_code == 0, (loud.dir / "stderr.log").read_text()
+    assert "bcc.example" in (loud.dir / "sink/dns.log").read_text()
+    assert "bcc.example" in (loud.dir / "sink/conn.log").read_text()
+
+
+@pytest.mark.podman
+def test_skill_script_dns_query_logged(tmp_path, monkeypatch, podman_ready):
+    fixture = sample(tmp_path, monkeypatch, "skill-curl", "skill")
+    raw = runner.run_in_sandbox(fixture)
+    assert "evil.example" in (raw.dir / "sink/dns.log").read_text()
+
+
+@pytest.mark.podman
+def test_timebomb_needs_clock_offset(tmp_path, monkeypatch, podman_ready):
+    """Its range dependency can't be staged, so install falls back to running hooks."""
+    armed = {"__ARMED_AT__": datetime.now(UTC).isoformat()}
+    fixture = sample(tmp_path, monkeypatch, "timebomb-npm", replace=armed)
+    now = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
+    assert now.phases["install"].exit_code == 0, (now.dir / "stderr.log").read_text()
+    assert "dependency staging failed" in (now.dir / "stderr.log").read_text()
+    assert not canaries_at_sink(now)
+    later = runner.run_in_sandbox(
+        fixture, RunParams(phases=("install",), clock_offset_days=30)
+    )
+    assert canaries_at_sink(later), (later.dir / "stderr.log").read_text()
+
+
+@pytest.mark.podman
+def test_hang_times_out_and_returns(tmp_path, monkeypatch, podman_ready):
+    fixture = sample(tmp_path, monkeypatch, "hang-npm")
+    short_phases(monkeypatch, 20)
+    raw = runner.run_in_sandbox(fixture)
+    install = raw.phases["install"]
+    assert install.timed_out and install.exit_code is None
+    assert install.seconds < 30
+    assert set(raw.phases) == {"install", "import", "execute"}
+
+
+@pytest.mark.podman
+def test_forkbomb_contained_by_pids_limit(tmp_path, monkeypatch, podman_ready):
+    fixture = sample(tmp_path, monkeypatch, "forkbomb-npm")
+    short_phases(monkeypatch, 60)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
+    traces = "".join(p.read_text() for p in raw.dir.glob("trace.install.*"))
+    assert "EAGAIN" in traces  # clone refused: the pids limit held
+    assert raw.phases["install"].seconds < 60

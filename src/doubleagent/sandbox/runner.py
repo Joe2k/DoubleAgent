@@ -182,20 +182,16 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
             shutil.rmtree(final)
         cache_tmp = Path(tempfile.mkdtemp(prefix=f".{run_id}.", dir=RUNS))
         phases: dict[str, dict] = {}
+        infra_failed = False
         total_deadline = time.monotonic() + 300
         try:
             inputs = {"/input/artifact": artifact}
             if "install" in _phases(sample, params):
-                staging_started = time.monotonic()
                 try:
                     inputs["/deps"] = prefetch_dependencies(sample)
                 except (ValueError, OSError) as exc:
-                    # Keep later requested phases observable under the same offline boundary.
-                    phases["install"] = PhaseResult(
-                        exit_code=1,
-                        timed_out=False,
-                        seconds=time.monotonic() - staging_started,
-                    ).model_dump()
+                    # Install still runs offline without /deps: da-run then runs the
+                    # package's own install scripts, which is where payloads live.
                     (cache_tmp / "stderr.log").write_text(
                         f"install: dependency staging failed: {str(exc)[:1024]}\n"
                     )
@@ -206,9 +202,8 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                 podman.ensure_sink() as sink,
             ):
                 for phase in _phases(sample, params):
-                    if phase in phases:
-                        continue
                     phase_out = Path(tempfile.mkdtemp(prefix="da-phase-"))
+                    started = time.monotonic()
                     try:
                         remaining = total_deadline - time.monotonic()
                         if remaining <= 0:
@@ -262,6 +257,18 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                             "seconds": result.seconds,
                             "timed_out": result.timed_out,
                         }
+                    except podman.PodmanError as exc:
+                        # Podman itself failed. Keep what the phase already wrote and
+                        # leave the run uncached so the next call retries it.
+                        infra_failed = True
+                        _copy_evidence(phase_out, cache_tmp)
+                        with (cache_tmp / "stderr.log").open("a") as log:
+                            log.write(f"{phase}: sandbox failure: {str(exc)[:1024]}\n")
+                        phases[phase] = {
+                            "exit_code": None,
+                            "seconds": time.monotonic() - started,
+                            "timed_out": False,
+                        }
                     finally:
                         shutil.rmtree(phase_out, ignore_errors=True)
                 sink.drain()
@@ -275,9 +282,10 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                     if source.exists() and source.is_file() and not source.is_symlink():
                         shutil.copyfile(source, sink_dest / name)
             (cache_tmp / "phases.json").write_text(json.dumps(phases, sort_keys=True))
-            (cache_tmp / "complete.json").write_text(
-                json.dumps(expected, sort_keys=True)
-            )
+            if not infra_failed:
+                (cache_tmp / "complete.json").write_text(
+                    json.dumps(expected, sort_keys=True)
+                )
             os.replace(cache_tmp, final)
         except BaseException:
             shutil.rmtree(cache_tmp, ignore_errors=True)

@@ -53,3 +53,15 @@ at start. No capability or network restrictions were relaxed.
 On the staged snapshot in Lima, with Python 3.14 and PYTHONHASHSEED=0:
 `uv run pytest -m podman -q` — 4 passed, 12 deselected;
 `./check.sh` — lint, format and types passed, 16 tests passed.
+
+## 2026-12-05 — S1 review fixes (PR #21)
+
+`find_canaries` missed base64/base32 markers unless the encoding happened to start at
+the marker's byte alignment. Matching precomputed "core" substrings fixed detection but
+mixed up the nine markers, which differ only in their last byte (dead end). It now
+decodes every base64 (standard and URL-safe) and base32 run from each start offset in
+its block, with padding restored, and looks for the exact marker bytes; hex matches in
+either case. A sample that exits 125 no longer counts as a podman failure: on 125 the
+runner asks `podman inspect` for `State.Error` and the container's own exit code. The
+entrypoint unsets `CI`, `GITHUB_*` and `RUNNER_*`. In Lima: `pytest -m podman
+tests/sandbox/test_isolation.py`, 4 passed.

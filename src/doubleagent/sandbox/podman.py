@@ -167,7 +167,17 @@ def run_container(
             )
             code = proc.returncode
             if code == 125:
-                raise RuntimeError(f"Podman run failed; see {out_dir / 'stderr.log'}")
+                # 125 is also podman's own failure code; the container state tells them
+                # apart, so a sample that exits 125 keeps its run.
+                state = _podman(
+                    "inspect", "-f", "{{.State.Error}}|{{.State.ExitCode}}", name
+                )
+                error, exit_code = state.rsplit("|", 1)
+                if error or exit_code != "125":
+                    raise RuntimeError(
+                        f"Podman run failed: {error or 'no exit 125 in container'}; "
+                        f"see {out_dir / 'stderr.log'}"
+                    )
     except subprocess.TimeoutExpired as exc:
         if exc.cmd[1] == "create":
             raise

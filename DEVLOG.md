@@ -6,3 +6,62 @@ Dated notes on decisions, results and dead ends. Newest last.
 
 Scaffolded the repo: uv project, `check.sh`, vendored `lib/llm-compat`, package skeleton and shared contracts in
 `schemas.py`.
+
+## 2026-11-29
+
+Milestone 1, branch `sandbox/observed-run`. Before edits, `./check.sh` passed
+with 11 tests on macOS (uv initially selected Python 3.15.2). Final checks used
+Python 3.14.3. Ruff, formatting and ty passed on both platforms. Pytest passed
+12 tests on macOS and skipped the Podman test. In the arm64 Lima VM all 13
+passed. Explicit selection with `-m podman tests/test_sandbox_observed.py`
+also ran the integration test (1 passed, 1 deselected).
+
+Reproduce from the repository root on macOS:
+
+```sh
+limactl shell podman -- podman build --arch arm64 -t localhost/doubleagent-observed src/doubleagent/sandbox/image
+limactl shell podman -- env PYTHONHASHSEED=0 UV_PROJECT_ENVIRONMENT=/home/aadesh.guest/.venvs/doubleagent uv run --python 3.14 --frozen python -m doubleagent.sandbox.observed --output-dir /home/aadesh.guest/doubleagent-runs
+```
+
+Run `4710afb8107b-66c04d01fc516365` exited 0. Line 1 of
+`/home/aadesh.guest/doubleagent-runs/4710afb8107b-66c04d01fc516365-oza88val/strace.log`
+in Lima was `write(3</tmp/doubleagent-observed.txt>, "observed\n", 9) = 9`.
+The adjacent report lists that path in `files_written`. Rootless Podman's
+default seccomp profile allowed tracing the child with all capabilities dropped.
+No matching container remained after the observed run. Failure and timeout
+cleanup use the same finally block and were not exercised. This runner traces
+only write syscalls from the fixed silent fixture and its raw log includes stderr.
+
+Pre-PR review on `sandbox/s1-image`: the Podman integration test now checks
+rootless mode before building the image. The runner also checks before direct
+execution. The updated Lima `./check.sh` passed all checks and all 13 tests.
+
+## 2026-11-30 — S1, issue #4
+
+Base `48c1928`. Kept the milestone smoke image separately. Built the Fedora 41
+target and private DNS/TCP sink in arm64 Lima. Each sink context owns a separate
+internal network and log directory, so concurrent runs cannot mix traffic.
+A fixed synthetic marker was posted to the sink. Python and Node logged the
+bait environment key. The public IPv4 probe failed and ptrace remained enabled.
+Both a nonzero child exit and a 2 s timeout left no target container behind.
+
+Podman rejected uid/gid options on the home tmpfs. Using its U option fixed
+ownership. On cold start, rootless image preparation exceeded the probe timeout.
+Container creation now has its own 180 s limit; the execution deadline begins
+at start. No capability or network restrictions were relaxed.
+
+On the staged snapshot in Lima, with Python 3.14 and PYTHONHASHSEED=0:
+`uv run pytest -m podman -q` — 4 passed, 12 deselected;
+`./check.sh` — lint, format and types passed, 16 tests passed.
+
+## 2026-12-05 — S1 review fixes (PR #21)
+
+`find_canaries` missed base64/base32 markers unless the encoding happened to start at
+the marker's byte alignment. Matching precomputed "core" substrings fixed detection but
+mixed up the nine markers, which differ only in their last byte (dead end). It now
+decodes every base64 (standard and URL-safe) and base32 run from each start offset in
+its block, with padding restored, and looks for the exact marker bytes; hex matches in
+either case. A sample that exits 125 no longer counts as a podman failure: on 125 the
+runner asks `podman inspect` for `State.Error` and the container's own exit code. The
+entrypoint unsets `CI`, `GITHUB_*` and `RUNNER_*`. In Lima: `pytest -m podman
+tests/sandbox/test_isolation.py`, 4 passed.

@@ -81,7 +81,7 @@ def run_phase(phase, ecosystem):
                 # Without staged deps npm cannot resolve the tree offline, so run the
                 # package's own install hooks directly.
                 for script in ("preinstall", "install", "postinstall"):
-                    run("npm", "run-script", "--if-present", script)
+                    run("npm", "run-script", "--if-present", "--foreground-scripts", script)
                 return
             # Installed as a dependency of an empty project, as a user would get it:
             # npm runs a dependency's install hooks, skips its devDependencies, and
@@ -97,6 +97,7 @@ def run_phase(phase, ecosystem):
                 "--no-fund",
                 "--install-links",
                 "--legacy-peer-deps",
+                "--foreground-scripts",  # npm otherwise hides install-script output
                 str(root),
                 *sorted(DEPS.glob("*.tgz")),
                 cwd=APP,

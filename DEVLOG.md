@@ -150,3 +150,6 @@ still calls every tool with schema-minimal args as the issue's phase table says;
 fixture only copies mail when there is a recipient, so it is caught only by a follow-up
 run with a real `mcp_call`. In Lima: `pytest -m podman tests/sandbox/test_runner.py`,
 11 passed; the other podman tests, 8 passed.
+
+npm hides install-script output, so a postinstall's stdout (including any text aimed at
+the agents) never reached `stdout.log`. Install now passes `--foreground-scripts`.

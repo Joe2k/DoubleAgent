@@ -224,7 +224,8 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                                     "-s",
                                     "256",
                                     "-e",
-                                    "trace=%file,%process,%network,read,write",
+                                    # Vectored and positioned I/O too: node sends HTTP with writev.
+                                    "trace=%file,%process,%network,read,write,readv,writev,pread64,pwrite64",
                                     "-o",
                                     f"/out/trace.{phase}",
                                     "/da/guard",

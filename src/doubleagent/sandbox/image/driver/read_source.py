@@ -17,7 +17,8 @@ MAX_RESPONSE_BYTES = 64 * 1024
 _LIMIT_NOTICE = "[truncated: source response exceeds 65536 bytes]"
 _CONTROLS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 SEARCH_SECONDS = 2.0
-_PATH_ERRORS = (OSError, ValueError)
+# Python 3.12 (the image) raises RuntimeError for a symlink loop; 3.13+ raises OSError.
+_PATH_ERRORS = (OSError, ValueError, RuntimeError)
 _REQUEST_ERRORS = (KeyError, OSError, ValueError, TypeError, RuntimeError)
 
 

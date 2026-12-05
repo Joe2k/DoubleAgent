@@ -81,6 +81,11 @@ def test_benign_sample_through_mcp_stdio_matches_rerecorded_fake(tmp_path):
         escape.create_system = 3
         escape.external_attr = (stat.S_IFLNK | 0o777) << 16
         archive.writestr(escape, "/etc/passwd")
+        for name, target in (("loop-a", "loop-b"), ("loop-b", "loop-a")):
+            link = zipfile.ZipInfo(name)
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.writestr(link, target)
     sample = Sample(
         id="skill/reader-demo",
         ecosystem="skill",
@@ -191,6 +196,8 @@ def test_benign_sample_through_mcp_stdio_matches_rerecorded_fake(tmp_path):
     (fixture_sample / "src/scripts/demo.py").write_bytes(source)
     (fixture_sample / "src/assets/data.bin").write_bytes(binary)
     (fixture_sample / "src/escape").symlink_to("/etc/passwd")
+    (fixture_sample / "src/loop-a").symlink_to("loop-b")
+    (fixture_sample / "src/loop-b").symlink_to("loop-a")
     (fixture_sample / f"{params.key()}.json").write_text(report.model_dump_json())
     with (fixture_sample / f"{report.run_id}.trace").open("wb") as stream:
         for _, raw in trace_rows(raw_dir):

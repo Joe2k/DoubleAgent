@@ -198,3 +198,6 @@ Real data exposed two false positives, both fixed: npm's own read of the `~/.npm
 writes under `/work/app/`. `test_noise_dropped` first asserts the trace really contains
 `/usr/lib`, `/usr/share`, `node_modules/*/package.json`, `.npmrc` reads and `/work/app`
 writes.
+
+Re-recorded both raw runs after S2 started tracing `writev` and showing install-script
+output, so the stealer trace now holds the exfil request itself.

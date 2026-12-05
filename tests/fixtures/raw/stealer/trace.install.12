@@ -1,2 +1,4 @@
-20:08:19.582697 exit(0)                 = ?
-20:08:19.583442 +++ exited with 0 +++
+20:39:48.429289 openat(AT_FDCWD</work/app>, "/proc/sys/vm/overcommit_memory", O_RDONLY|O_CLOEXEC) = 18</proc/sys/vm/overcommit_memory>
+20:39:48.457151 read(18</proc/sys/vm/overcommit_memory>, "0", 1) = 1
+20:39:55.653860 exit(0)                 = ?
+20:39:55.654147 +++ exited with 0 +++

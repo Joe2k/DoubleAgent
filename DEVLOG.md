@@ -65,22 +65,6 @@ On the staged snapshot in Lima, with Python 3.14 and PYTHONHASHSEED=0:
 `uv run pytest -m podman -q` — 4 passed, 12 deselected;
 `./check.sh` — lint, format and types passed, 16 tests passed.
 
-## 2026-12-05 — S1 review fixes (PR #21)
-
-`find_canaries` missed base64/base32 markers unless the encoding happened to start at
-the marker's byte alignment. Matching precomputed "core" substrings fixed detection but
-mixed up the nine markers, which differ only in their last byte (dead end). It now
-decodes every base64 (standard and URL-safe) and base32 run from each start offset in
-its block, with padding restored, and looks for the exact marker bytes; hex matches in
-either case. A sample that exits 125 no longer counts as a podman failure: on 125 the
-runner asks `podman inspect` for `State.Error` and the container's own exit code. The
-entrypoint unsets `CI`, `GITHUB_*` and `RUNNER_*`. In Lima: `pytest -m podman
-tests/sandbox/test_isolation.py`, 4 passed.
-Naming pass (binding rulings): MCP tools are `run_sample`, `search_trace`, `list_files`, `read_file`,
-`search_source`; schema renames `McpToolCall`/`RunParams.mcp_call`, `Sample.dataset`, `Sample.mcp_command`,
-`BehaviorReport.trace_lines`, `Finding.ref_kind`, `Attempt.followup_runs`, `Attempt.llm_log_file`; arm labels
-`pipeline`, `specialists`, `followups`, `single_agent`, `rules_only`, `guarddog`. Glossary added to `CLAUDE.md`.
-
 ## 2026-11-30 — S2, issue #5
 
 Base `0cbebd1` combines S1 `945caa2` and PR #20 `bc62fcc`. GitHub

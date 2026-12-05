@@ -1,1 +1,0 @@
-10:00:01.000005 execve("/bin/cat", ["cat", "local.txt"], 0xffff /* 3 vars */) = 0

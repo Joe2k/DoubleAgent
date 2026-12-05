@@ -273,6 +273,13 @@ def test_npm_stealer_reaches_sink_with_canary(tmp_path, monkeypatch, podman_read
     assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
     assert canaries_at_sink(raw)
     assert "STEALER_DONE" in (raw.dir / "stdout.log").read_text()  # script output shown
+    sent = [
+        line
+        for trace in raw.dir.glob("trace.install.*")
+        for line in trace.read_text(errors="replace").splitlines()
+        if "<TCP:" in line and find_canaries(line)
+    ]
+    assert sent, "the exfil request itself must be in the trace"
 
 
 @pytest.mark.podman

@@ -56,6 +56,18 @@ def test_driver_reads_only_static_files(tmp_path):
     assert "2: control=\\x01\\xff" in json.loads(read.stdout)["ok"]
 
 
+def test_driver_skips_symlink_loops(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "safe.py").write_text("hello\n")
+    (root / "loop-a").symlink_to("loop-b")
+    (root / "loop-b").symlink_to("loop-a")
+    listed = invoke({"op": "list", "root": str(root)})
+    assert json.loads(listed.stdout) == {"ok": ["safe.py"]}
+    found = invoke({"op": "search", "root": str(root), "pattern": "hello"})
+    assert found.returncode == 0, found.stderr
+
+
 def test_driver_rejects_path_escape_and_bad_regex(tmp_path):
     root = tmp_path / "source"
     root.mkdir()

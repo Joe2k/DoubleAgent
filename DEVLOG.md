@@ -127,3 +127,26 @@ either case. A sample that exits 125 no longer counts as a podman failure: on 12
 runner asks `podman inspect` for `State.Error` and the container's own exit code. The
 entrypoint unsets `CI`, `GITHUB_*` and `RUNNER_*`. In Lima: `pytest -m podman
 tests/sandbox/test_isolation.py`, 4 passed.
+
+## 2026-12-05 — S2 review fixes (PR #22)
+
+postinstall ran only for dependency-free npm packages: `npm install <deps>` inside the
+sample folder skips the root's own scripts, and devDependencies broke offline installs.
+npm samples are now installed as a dependency of an empty `/work/app` with
+`--install-links --legacy-peer-deps`, so npm runs their install hooks and ignores their
+devDependencies; import and execute use that installed copy. When staging is refused
+(ranges, bad names) install still runs offline without `/deps`: npm runs the package's
+`preinstall`/`install`/`postinstall` scripts directly and pip installs with `--no-deps`.
+
+A podman failure (`PodmanError`, told apart from a sample's own exit 125 since S1) no
+longer throws the run away: the phase records `exit_code: None`, its traces are still
+exported, the rest of the phases run, and the run is left without `complete.json` so the
+next call retries it.
+
+Added the issue #5 fixtures: npm-stealer (with one staged dependency and an unstaged
+devDependency), pypi-stealer, mcp-bcc, skill-curl, timebomb-npm (range dependency, so it
+also covers the staging fallback), hang-npm and forkbomb-npm. mcp-bcc: the default run
+still calls every tool with schema-minimal args as the issue's phase table says; the
+fixture only copies mail when there is a recipient, so it is caught only by a follow-up
+run with a real `mcp_call`. In Lima: `pytest -m podman tests/sandbox/test_runner.py`,
+11 passed; the other podman tests, 8 passed.

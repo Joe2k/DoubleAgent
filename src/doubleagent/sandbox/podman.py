@@ -19,6 +19,10 @@ TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
 
 
+class PodmanError(RuntimeError):
+    """Podman itself failed to run the container (not the sample's own exit)."""
+
+
 @dataclass(frozen=True)
 class SinkInfo:
     ip: str
@@ -131,19 +135,21 @@ def run_container(
     work_volume: str | None = None,
 ) -> ContainerResult:
     with scratch_volume(64) as evidence_volume:
-        result = _execute(
-            image,
-            argv,
-            out_dir,
-            env,
-            timeout_s,
-            sink,
-            inputs,
-            work_volume,
-            evidence_volume,
-        )
-        _export_output(evidence_volume, out_dir)
-        return result
+        try:
+            return _execute(
+                image,
+                argv,
+                out_dir,
+                env,
+                timeout_s,
+                sink,
+                inputs,
+                work_volume,
+                evidence_volume,
+            )
+        finally:
+            # Traces written before a podman failure are still evidence.
+            _export_output(evidence_volume, out_dir)
 
 
 def _export_output(volume: str, out_dir: Path) -> None:
@@ -238,7 +244,7 @@ def _execute(
                 )
                 error, exit_code = state.rsplit("|", 1)
                 if error or exit_code != "125":
-                    raise RuntimeError(
+                    raise PodmanError(
                         f"Podman run failed: {error or 'no exit 125 in container'}; "
                         f"see {out_dir / 'stderr.log'}"
                     )

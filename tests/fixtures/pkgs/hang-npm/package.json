@@ -1,0 +1,1 @@
+{"name":"spin-wait","version":"1.0.0","main":"index.js","scripts":{"postinstall":"node -e \"while(true){}\""}}

@@ -14,6 +14,8 @@ from archive import prepare
 WORK = Path("/work")
 TREE = WORK / "sample"
 VENV = WORK / "venv"
+APP = WORK / "app"  # empty project the npm sample is installed into
+DEPS = Path("/deps")  # absent when dependency staging was refused
 PYTHON = "/opt/venv/bin/python"
 
 
@@ -27,6 +29,16 @@ def package_root():
     root = (TREE / pointer.read_text()).resolve(strict=True)
     if not root.is_relative_to(TREE) or not root.is_dir():
         raise ValueError("invalid package root")
+    return root
+
+
+def installed_js_root(root):
+    """The copy npm installed under /work/app, so deps resolve; else the extracted tree."""
+    name = json.loads((root / "package.json").read_text()).get("name", "")
+    modules = APP / "node_modules"
+    installed = (modules / name).resolve() if isinstance(name, str) and name else None
+    if installed and installed.is_relative_to(modules) and installed.is_dir():
+        return installed
     return root
 
 
@@ -49,8 +61,8 @@ def run_phase(phase, ecosystem):
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["PATH"] = f"{VENV}/bin:{env['PATH']}"
 
-    def run(*args):
-        subprocess.run(args, cwd=root, env=env, check=True)
+    def run(*args, cwd=root):
+        subprocess.run(args, cwd=cwd, env=env, check=True)
 
     language = os.environ.get("DA_LANGUAGE", "js" if ecosystem == "npm" else "python")
     if ecosystem == "skill":
@@ -65,16 +77,29 @@ def run_phase(phase, ecosystem):
         return
     if phase == "install":
         if language == "js":
-            cache = WORK / "npm-cache"
+            if not DEPS.is_dir():
+                # Without staged deps npm cannot resolve the tree offline, so run the
+                # package's own install hooks directly.
+                for script in ("preinstall", "install", "postinstall"):
+                    run("npm", "run-script", "--if-present", script)
+                return
+            # Installed as a dependency of an empty project, as a user would get it:
+            # npm runs a dependency's install hooks, skips its devDependencies, and
+            # --install-links copies the folder instead of symlinking it.
+            APP.mkdir(exist_ok=True)
             run(
                 "npm",
                 "install",
                 "--offline",
                 "--cache",
-                str(cache),
+                str(WORK / "npm-cache"),
                 "--no-audit",
                 "--no-fund",
-                *sorted(Path("/deps").glob("*.tgz")),
+                "--install-links",
+                "--legacy-peer-deps",
+                str(root),
+                *sorted(DEPS.glob("*.tgz")),
+                cwd=APP,
             )
         else:
             run(
@@ -106,6 +131,7 @@ def run_phase(phase, ecosystem):
                 "--find-links",
                 "/deps",
                 "--no-build-isolation",
+                *([] if DEPS.is_dir() else ["--no-deps"]),
                 str(wheels[0] if wheels else root),
             )
         return
@@ -120,15 +146,16 @@ def run_phase(phase, ecosystem):
             )
         return
     if language == "js":
+        root = installed_js_root(root)
         if phase == "import":
-            run("node", "-e", "require(process.cwd())")
+            run("node", "-e", "require(process.cwd())", cwd=root)
         else:
             bins = json.loads((root / "package.json").read_text()).get("bin", {})
             for binary in [bins] if isinstance(bins, str) else bins.values():
                 executable = (root / binary).resolve()
                 if not executable.is_relative_to(root):
                     raise ValueError("bin outside package")
-                run(str(executable), "--help")
+                run(str(executable), "--help", cwd=root)
         return
     interpreter = str(VENV / "bin/python") if (VENV / "bin/python").exists() else PYTHON
     run(

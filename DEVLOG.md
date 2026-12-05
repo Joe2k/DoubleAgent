@@ -168,3 +168,7 @@ run with a real `mcp_call`. In Lima: `pytest -m podman tests/sandbox/test_runner
 
 npm hides install-script output, so a postinstall's stdout (including any text aimed at
 the agents) never reached `stdout.log`. Install now passes `--foreground-scripts`.
+
+The strace filter traced only `read,write`, but node sends HTTP with `writev`, so the
+exfil request itself never appeared in any trace (only its DNS lookup). The filter now
+also traces `readv,writev,pread64,pwrite64`, which the report parser already expected.

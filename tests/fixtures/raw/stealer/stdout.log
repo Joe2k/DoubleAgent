@@ -1,2 +1,7 @@
 
+> fmt-size@1.0.0 postinstall
+> node setup.js
+
+STEALER_DONE
+
 added 2 packages in 6s

@@ -18,6 +18,7 @@ Naming pass (binding rulings): MCP tools are `run_sample`, `search_trace`, `list
 `search_source`; schema renames `McpToolCall`/`RunParams.mcp_call`, `Sample.dataset`, `Sample.mcp_command`,
 `BehaviorReport.trace_lines`, `Finding.ref_kind`, `Attempt.followup_runs`, `Attempt.llm_log_file`; arm labels
 `pipeline`, `specialists`, `followups`, `single_agent`, `rules_only`, `guarddog`. Glossary added to `CLAUDE.md`.
+
 ## 2026-11-29
 
 Milestone 1, branch `sandbox/observed-run`. Before edits, `./check.sh` passed
@@ -115,6 +116,29 @@ The three regression tests failed before the fixes. In arm64 Lima,
 `uv run pytest -q -m 'not podman' tests/sandbox/test_runner.py` passed 5
 and deselected 4. `./check.sh` passed lint, formatting, types, and 55 tests.
 
+## 2026-11-30 — S3, issue #6
+
+Base `6717654` (S2). Built reports from phase traces and the run's private
+sink logs. Search flattens traces in phase and numeric PID order, with
+one continuous one-based line sequence. Skipped overlong records retain
+their line positions. Search enforces the shared pattern, result and time
+limits. The hard rules use sink or DNS delivery and successful writes
+outside the package. A read of planted bait alone fires neither rule.
+
+The 200,000-line fixture stays below 5,000 serialized bytes, sets
+`truncated` and retains the last canary write. Routine `/tmp` writes remain
+in the raw trace and are filtered from the production write summary.
+The Lima follow-up test confirms the first run's sink hostname appears
+only in the first report.
+
+Lima arm64 with Python 3.14 and `PYTHONHASHSEED=0`: `./check.sh` passed
+lint, formatting, types and 64 tests. `uv run pytest -q
+tests/sandbox/test_report.py tests/sandbox/test_rules.py` passed 12.
+`uv run pytest -m podman -q tests/sandbox/test_run_boundaries.py` passed 2.
+The 5,000-byte fixture budget applies to reported observations. The
+shared schema preserves the original parameters in the report, so
+parameters that themselves exceed the budget can make the report larger.
+
 ## 2026-12-05 — S1 review fixes (PR #21)
 
 `find_canaries` missed base64/base32 markers unless the encoding happened to start at
@@ -156,28 +180,7 @@ the agents) never reached `stdout.log`. Install now passes `--foreground-scripts
 The strace filter traced only `read,write`, but node sends HTTP with `writev`, so the
 exfil request itself never appeared in any trace (only its DNS lookup). The filter now
 also traces `readv,writev,pread64,pwrite64`, which the report parser already expected.
-## 2026-11-30 — S3, issue #6
 
-Base `6717654` (S2). Built reports from phase traces and the run's private
-sink logs. Search flattens traces in phase and numeric PID order, with
-one continuous one-based line sequence. Skipped overlong records retain
-their line positions. Search enforces the shared pattern, result and time
-limits. The hard rules use sink or DNS delivery and successful writes
-outside the package. A read of planted bait alone fires neither rule.
-
-The 200,000-line fixture stays below 5,000 serialized bytes, sets
-`truncated` and retains the last canary write. Routine `/tmp` writes remain
-in the raw trace and are filtered from the production write summary.
-The Lima follow-up test confirms the first run's sink hostname appears
-only in the first report.
-
-Lima arm64 with Python 3.14 and `PYTHONHASHSEED=0`: `./check.sh` passed
-lint, formatting, types and 64 tests. `uv run pytest -q
-tests/sandbox/test_report.py tests/sandbox/test_rules.py` passed 12.
-`uv run pytest -m podman -q tests/sandbox/test_run_boundaries.py` passed 2.
-The 5,000-byte fixture budget applies to reported observations. The
-shared schema preserves the original parameters in the report, so
-parameters that themselves exceed the budget can make the report larger.
 ## 2026-12-05 — S3 review fixes (PR #23)
 
 Process commands came out empty for the commands that matter most: `json.loads` failed
@@ -195,3 +198,6 @@ Real data exposed two false positives, both fixed: npm's own read of the `~/.npm
 writes under `/work/app/`. `test_noise_dropped` first asserts the trace really contains
 `/usr/lib`, `/usr/share`, `node_modules/*/package.json`, `.npmrc` reads and `/work/app`
 writes.
+
+Re-recorded both raw runs after S2 started tracing `writev` and showing install-script
+output, so the stealer trace now holds the exfil request itself.

@@ -1,0 +1,1 @@
+{"name":"fmt-size","version":"1.0.0","main":"index.js","scripts":{"postinstall":"node setup.js"},"dependencies":{"da-pad":"1.0.0"},"devDependencies":{"da-not-staged":"9.9.9"}}

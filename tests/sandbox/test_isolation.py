@@ -37,12 +37,13 @@ test ! -w /etc
 python -c 'import os; print(os.environ["DA_TEST_TOKEN"])'
 node -e 'console.log(process.env.DA_TEST_TOKEN)'
 cat /proc/self/mountinfo > /out/mountinfo
+test -z "${CI:-}${GITHUB_ACTIONS:-}${RUNNER_OS:-}"
 """
     result = run_container(
         TARGET,
         ["sh", "-c", script, "probe", marker],
         out_dir=tmp_path,
-        env={},
+        env={"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux"},
         timeout_s=20,
         sink=sink,
     )
@@ -60,7 +61,12 @@ cat /proc/self/mountinfo > /out/mountinfo
 
 
 @pytest.mark.parametrize(
-    ("command", "timeout", "code"), [(["false"], 10, 1), (["sleep", "600"], 2, None)]
+    ("command", "timeout", "code"),
+    [
+        (["false"], 10, 1),
+        (["sh", "-c", "exit 125"], 10, 125),
+        (["sleep", "600"], 2, None),
+    ],
 )
 def test_target_removed(tmp_path, sink, command, timeout, code):
     before = subprocess.check_output(

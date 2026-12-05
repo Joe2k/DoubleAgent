@@ -174,6 +174,9 @@ fixture only copies mail when there is a recipient, so it is caught only by a fo
 run with a real `mcp_call`. In Lima: `pytest -m podman tests/sandbox/test_runner.py`,
 11 passed; the other podman tests, 8 passed.
 
+npm hides install-script output, so a postinstall's stdout (including any text aimed at
+the agents) never reached `stdout.log`. Install now passes `--foreground-scripts`.
+
 ## 2026-12-05 — S3 review fixes (PR #23)
 
 Process commands came out empty for the commands that matter most: `json.loads` failed

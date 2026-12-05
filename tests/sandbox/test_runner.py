@@ -272,6 +272,7 @@ def test_npm_stealer_reaches_sink_with_canary(tmp_path, monkeypatch, podman_read
     raw = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
     assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
     assert canaries_at_sink(raw)
+    assert "STEALER_DONE" in (raw.dir / "stdout.log").read_text()  # script output shown
 
 
 @pytest.mark.podman

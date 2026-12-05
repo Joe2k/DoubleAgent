@@ -1,4 +1,0 @@
-10:00:01.000001 execve("/usr/bin/node", ["node", "demo.js"], 0xffff /* 3 vars */) = 0
-10:00:01.000002 openat(AT_FDCWD</tmp/sample>, "/home/dev/.aws/credentials", O_RDONLY|O_CLOEXEC) = 4</home/dev/.aws/credentials>
-10:00:01.000003 read(4</home/dev/.aws/credentials>, "DA-CANARY-00000001\n", 256) = 19
-10:00:01.000004 clone3({flags=CLONE_VM|CLONE_VFORK}, 88) = 107

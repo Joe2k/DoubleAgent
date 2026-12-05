@@ -173,3 +173,21 @@ still calls every tool with schema-minimal args as the issue's phase table says;
 fixture only copies mail when there is a recipient, so it is caught only by a follow-up
 run with a real `mcp_call`. In Lima: `pytest -m podman tests/sandbox/test_runner.py`,
 11 passed; the other podman tests, 8 passed.
+
+## 2026-12-05 — S3 review fixes (PR #23)
+
+Process commands came out empty for the commands that matter most: `json.loads` failed
+on strace's cut strings (`"..."...`) and `\x` escapes. execve argv is now parsed element
+by element with strace's own quoting; a cut string keeps its visible part plus "...", and
+any cut sets `truncated`. DNS canaries are checked on the whole name with the dots
+removed, through the fixed `find_canaries`, so markers split across labels or encoded at
+any offset are caught.
+
+`tests/fixtures/raw/{stealer,benign}` are now real S2 runs (npm-stealer install phase
+with its staged dependency, npm-benign all phases), recorded in Lima with
+`tests/fixtures/raw/record.py`; about 7 MB, kept whole because the noise is the point.
+Real data exposed two false positives, both fixed: npm's own read of the `~/.npmrc` bait
+(made from an npm worker thread, so reader names now follow clone parents) and npm's
+writes under `/work/app/`. `test_noise_dropped` first asserts the trace really contains
+`/usr/lib`, `/usr/share`, `node_modules/*/package.json`, `.npmrc` reads and `/work/app`
+writes.

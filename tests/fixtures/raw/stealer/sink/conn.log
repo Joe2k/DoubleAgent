@@ -1,1 +1,1 @@
-{"dst_port": 80, "host": "collector.example", "sni": null, "bytes": 20, "head": "REEtQ0FOQVJZLTAwMDAwMDAxAP8="}
+{"dst_port": 80, "host": "collector.example", "sni": null, "bytes": 116, "head": "UE9TVCAvYyBIVFRQLzEuMQ0KSG9zdDogY29sbGVjdG9yLmV4YW1wbGUNCkNvbm5lY3Rpb246IGtlZXAtYWxpdmUNCkNvbnRlbnQtTGVuZ3RoOiAyNw0KDQpwYXlsb2FkPURBLUNBTkFSWS0wMDAwMDAwMQo="}

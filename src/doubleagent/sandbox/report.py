@@ -26,7 +26,9 @@ from doubleagent.schemas import (
 if TYPE_CHECKING:
     from doubleagent.sandbox.runner import RawRun
 
-_EXEC = re.compile(r"^execve\([^,]+, (\[.*?\]), .*\) = 0(?:\s|$)")
+_EXEC = re.compile(r'^execve\("(?:[^"\\]|\\.)*", \[(.*)\) = 0(?:\s|$)')
+# One strace-quoted argv element: the string, strace's "..." cut mark, then the separator.
+_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"(\.\.\.)?(, |\])')
 _READ = re.compile(r"^(?:read|pread64|readv)\(\d+<(/[^<>]*)>.*\) = [1-9]\d*(?:\s|$)")
 _WRITE = re.compile(
     r"^(?:write|pwrite64|writev)\(\d+<(/[^<>]*)>, (.*)\) = ([1-9]\d*)(?:\s|$)"
@@ -48,7 +50,11 @@ _NOISY_WRITES = (
     "/home/dev/.npm/",
     "/work/npm-cache/",
     "/work/venv/",
+    "/work/app/",  # the project npm installs the sample into
+    "/work/root.txt",  # da-run's package-root pointer
 )
+# npm reads its own config on every run; that read is not the package's.
+_OWN_READS = {("npm", "/home/dev/.npmrc")}
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _CONNECT = re.compile(r"sin_port=htons\((\d+)\).*?inet_addr\(\"([^\"]+)\"\)")
 _TIMESTAMP = re.compile(r"^\d\d:\d\d:\d\d\.\d+\s+")
@@ -57,15 +63,7 @@ _MAX_LINE_BYTES = 64 * 1024
 _MAX_SINK_RECORD_BYTES = 96 * 1024
 _MAX_SINK_DECODED_BYTES = 64 * 1024
 _REPORT_MAX_BYTES = 5_000
-_DNS_FORMS = frozenset(
-    form.casefold().rstrip("=")
-    for marker in CANARIES
-    for form in (
-        marker,
-        marker.encode().hex(),
-        base64.b32encode(marker.encode()).decode(),
-    )
-)
+_CANARIES_FOLDED = tuple(marker.casefold() for marker in CANARIES)
 
 
 def _trace_files(root: Path) -> list[Path]:
@@ -120,6 +118,46 @@ def _display_line(raw_line: bytes) -> str:
     return _CONTROL.sub(
         lambda m: f"\\x{ord(m[0]):02x}", line.decode("utf-8", errors="backslashreplace")
     )
+
+
+def _unquote(quoted: str) -> str | None:
+    """strace's C-style string escapes (\\n, \\", \\xNN, octal) back to text."""
+    try:
+        raw = ast.literal_eval(f'b"{quoted}"')
+    except SyntaxError, ValueError:
+        return None
+    return _CONTROL.sub(
+        lambda m: f"\\x{ord(m[0]):02x}", raw.decode("utf-8", errors="backslashreplace")
+    )
+
+
+def _argv(listing: str) -> tuple[list[str], bool]:
+    """Parse strace's execve argv listing; also report whether anything was cut.
+
+    strace cuts long strings (`"abc"...`) and long arrays (`, ...]`); a cut string keeps
+    its visible part with a trailing "...". Anything unparseable ends the list as cut.
+    """
+    if listing.startswith("]"):
+        return [], False
+    argv: list[str] = []
+    cut, pos = False, 0
+    while match := _ARG.match(listing, pos):
+        arg = _unquote(match[1])
+        if arg is None:
+            return argv, True
+        argv.append(arg + ("..." if match[2] else ""))
+        cut |= bool(match[2])
+        pos = match.end()
+        if match[3] == "]":
+            return argv, cut
+    return argv, True
+
+
+def _dns_hit(domain: str) -> bool:
+    """A canary anywhere in the name, also when split across labels."""
+    joined = domain.replace(".", "")
+    folded = joined.casefold()
+    return any(m in folded for m in _CANARIES_FOLDED) or bool(find_canaries(joined))
 
 
 def _written_payload(args: str, size: int) -> str:
@@ -242,6 +280,15 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
     truncated = False
     traces = _trace_files(root)
     parent_pids = _parent_pids(traces)
+
+    def name_of(phase: str, pid: int | None) -> str | None:
+        """argv[0] of the process, walking up clones: threads never exec themselves."""
+        for _ in range(16):
+            if pid is None or (phase, pid) in process_names:
+                return process_names.get((phase, pid)) if pid is not None else None
+            pid = parent_pids.get((phase, pid))
+        return None
+
     for path in traces:
         pid = _pid(path)
         phase = _phase(path)
@@ -258,26 +305,24 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                         )
                     )
                     if match := _EXEC.search(line):
-                        try:
-                            argv = json.loads(match.group(1))
-                        except ValueError, TypeError:
-                            argv = []
-                        if isinstance(argv, list) and all(
-                            isinstance(arg, str) for arg in argv
-                        ):
-                            if len(process_argv) < 24:
-                                process_argv.append((phase, pid, argv[:32]))
-                            else:
-                                truncated = True
-                            if pid is not None and argv:
-                                process_names.setdefault(
-                                    (phase, pid), Path(argv[0]).name
-                                )
+                        argv, cut = _argv(match.group(1))
+                        truncated |= cut or len(argv) > 32
+                        if len(process_argv) < 24:
+                            process_argv.append((phase, pid, argv[:32]))
+                        else:
+                            truncated = True
+                        if pid is not None and argv:
+                            process_names.setdefault((phase, pid), Path(argv[0]).name)
                     if match := _READ.match(line):
                         candidate = match[1]
-                        if candidate in CANARY_FILES or any(
-                            candidate == prefix or candidate.startswith(prefix + "/")
-                            for prefix in _SENSITIVE
+                        reader = name_of(phase, pid)
+                        if (reader, candidate) not in _OWN_READS and (
+                            candidate in CANARY_FILES
+                            or any(
+                                candidate == prefix
+                                or candidate.startswith(prefix + "/")
+                                for prefix in _SENSITIVE
+                            )
                         ):
                             truncated |= _add_bounded(sensitive, candidate, 30)
                     if match := _WRITE.match(line):
@@ -340,10 +385,7 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                         continue
                     if "dns" in record:
                         domain = str(record["dns"])
-                        names = domain.casefold().split(".")
-                        is_hit = any(
-                            form in label for label in names for form in _DNS_FORMS
-                        )
+                        is_hit = _dns_hit(domain)
                         if is_hit:
                             truncated |= _add_canary_hit(hits, f"dns:{domain}")
                         add_network(

@@ -296,7 +296,9 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
             with path.open("rb") as stream:
                 for raw_line in _iter_lines(stream):
                     total_lines += 1
-                    if raw_line is None:
+                    if raw_line is None or raw_line.startswith(
+                        b"[doubleagent] trace cut"
+                    ):
                         truncated = True
                         continue
                     line = _syscall(

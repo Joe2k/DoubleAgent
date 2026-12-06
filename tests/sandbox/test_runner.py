@@ -14,11 +14,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from doubleagent.sandbox import runner
-from doubleagent.sandbox.canaries import find_canaries
+from doubleagent.sandbox import base, report, runner
+from doubleagent.sandbox.base import BadRequest, refuse_sandbox_env
+from doubleagent.sandbox.canaries import CANARY_ENV, find_canaries
+from doubleagent.sandbox.fake import FakeSandbox
+from doubleagent.sandbox.real import RealSandbox
 from doubleagent.schemas import McpToolCall, RunParams, Sample
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "pkgs"
+FAKE_FIXTURES = FIXTURES.parent / "fake"
 
 
 def sample(
@@ -351,3 +355,108 @@ def test_forkbomb_contained_by_pids_limit(tmp_path, monkeypatch, podman_ready):
     traces = "".join(p.read_text() for p in raw.dir.glob("trace.install.*"))
     assert "EAGAIN" in traces  # clone refused: the pids limit held
     assert raw.phases["install"].seconds < 60
+
+
+def test_oversized_trace_keeps_head_and_tail_and_marks_report(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_MAX_EVIDENCE_FILE", 4096)
+    real_run = runner.podman.run_container
+
+    body = "".join(
+        f'7 openat(AT_FDCWD, "/tmp/{n}", O_RDONLY) = 3\n' for n in range(500)
+    )
+    written = f"HEAD-LINE\n{body}TAIL-LINE\n".encode()
+
+    def long_trace(*args, out_dir, **kwargs):
+        (out_dir / "trace.execute.7").write_bytes(written)
+        (out_dir / "trace.execute.8").write_bytes(b"HEAD-LINE\n" + b"x" * 9000)
+        return real_run(*args, out_dir=out_dir, **kwargs)
+
+    monkeypatch.setattr(runner.podman, "run_container", long_trace)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
+    kept = (raw.dir / "trace.execute.7").read_bytes()
+    assert len(kept) <= 4096
+    assert kept.startswith(b"HEAD-LINE\n") and kept.endswith(b"TAIL-LINE\n")
+    assert runner.TRACE_CUT in kept
+    # Only whole lines survive on both sides of the marker.
+    assert set(kept.splitlines()) - {runner.TRACE_CUT.strip()} <= set(
+        written.splitlines()
+    )
+    # A tail with no line start in it is left out rather than kept as a partial line.
+    no_newline = (raw.dir / "trace.execute.8").read_bytes()
+    assert no_newline == b"HEAD-LINE\n" + runner.TRACE_CUT
+    assert report.build(raw, fixture).truncated
+    assert report.search_trace(raw.dir, "trace cut")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "FAKETIME",
+        "FAKETIME_DONT_FAKE_MONOTONIC",
+        "DA_TEST_TOKEN",
+        "DA_PHASE",
+        "PATH",
+        "HOME",
+        "PYTHONPATH",
+        "PYTHONHASHSEED",
+        "PYTHONSTARTUP",
+        "PIP_NO_INDEX",
+        "PIP_INDEX_URL",
+        "NPM_CONFIG_NODE_OPTIONS",
+        "NPM_CONFIG_IGNORE_SCRIPTS",
+    ],
+)
+def test_sandbox_env_keys_are_refused_before_any_container(
+    tmp_path, monkeypatch, isolated_phase, key
+):
+    fixture = sample(tmp_path, monkeypatch)
+    refused = [RunParams(env_set={key: "x"})]
+    if key not in CANARY_ENV:
+        refused.append(RunParams(env_unset=(key,)))
+    for params in refused:
+        with pytest.raises(BadRequest, match=key):
+            runner.run_in_sandbox(fixture, params)
+        with pytest.raises(BadRequest, match=key):
+            RealSandbox({fixture.id: fixture}).run_sample(fixture.id, params)
+        with pytest.raises(BadRequest, match=key):
+            FakeSandbox(FAKE_FIXTURES).run_sample("npm/npm-benign", params)
+    assert isolated_phase == []
+
+
+def test_sandbox_env_check_ignores_case_and_allows_experiments(
+    tmp_path, monkeypatch, isolated_phase
+):
+    lowercase = RunParams.model_construct(env_set={"npm_config_node_options": "x"})
+    with pytest.raises(BadRequest, match="npm_config_node_options"):
+        refuse_sandbox_env(lowercase)
+    fixture = sample(tmp_path, monkeypatch)
+    allowed = {
+        "LANG": "C",
+        "NODE_ENV": "production",
+        "CI": "true",
+        "GITHUB_ACTIONS": "true",
+        "RUNNER_OS": "x",
+    }
+    runner.run_in_sandbox(fixture, RunParams(phases=("execute",), env_set=allowed))
+    # Removing the bait is a fair experiment; only setting a canary is refused.
+    runner.run_in_sandbox(
+        fixture, RunParams(phases=("execute",), env_unset=tuple(CANARY_ENV))
+    )
+    assert len(isolated_phase) == 2
+
+
+def test_canary_keys_refused_in_env_set_only(monkeypatch):
+    monkeypatch.setattr(base, "CANARY_ENV", {"AWS_SECRET_ACCESS_KEY": "bait"})
+    with pytest.raises(BadRequest, match="AWS_SECRET_ACCESS_KEY"):
+        refuse_sandbox_env(RunParams(env_set={"AWS_SECRET_ACCESS_KEY": "x"}))
+    lowercase = RunParams.model_construct(env_set={"aws_secret_access_key": "x"})
+    with pytest.raises(BadRequest, match="aws_secret_access_key"):
+        refuse_sandbox_env(lowercase)
+    refuse_sandbox_env(RunParams(env_unset=("AWS_SECRET_ACCESS_KEY",)))

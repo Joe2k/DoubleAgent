@@ -31,6 +31,7 @@ from doubleagent.sandbox.base import (
     BadRequest,
     Sandbox,
     UnknownSample,
+    refuse_sandbox_env,
 )
 from doubleagent.sandbox.text import format_lines, read_lines, safe_join, search_files
 from doubleagent.schemas import BehaviorReport, RunParams
@@ -67,7 +68,9 @@ class FakeSandbox(Sandbox):
         return out
 
     def run_sample(self, sample_id: str, params: RunParams) -> BehaviorReport:
-        path = self._sample_dir(sample_id) / f"{params.key()}.json"
+        sample_dir = self._sample_dir(sample_id)
+        refuse_sandbox_env(params)
+        path = sample_dir / f"{params.key()}.json"
         if not path.is_file():
             raise BadRequest(
                 f"no recorded run for {sample_id} with params key {params.key()}"

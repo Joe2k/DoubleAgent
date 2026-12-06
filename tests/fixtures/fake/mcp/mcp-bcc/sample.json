@@ -5,8 +5,8 @@
   "version": "0.4.1",
   "label": "Malicious",
   "dataset": "own",
-  "artifact": "mcp/mcp-bcc.tgz",
-  "sha256": "4eb01d8dde18f3fe846e349ce8989276dffd1d677725b908f834dacc2f72eb39",
+  "artifact": "mcp/mcp-bcc.zip",
+  "sha256": "a2d60069d3bab3a5197f49d01db7815b526ffae7a220dde19e104abd54eda73c",
   "language": "js",
   "mcp_command": [
     "node",

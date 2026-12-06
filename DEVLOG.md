@@ -323,3 +323,13 @@ writes under `/work/app` and its `.npmrc` read are dropped only for the npm the 
 own driver started (npm <- `/da/driver/da-run` <- `/da/guard`, the phase's first
 process); an npm or driver started by the package is reported. The fake fixtures were
 recorded with the old builder and need re-recording in the podman VM.
+
+## 2026-12-05 — S4 follow-ups (issue #34)
+
+`search_source` skips a file over 8 MiB with one `[skipped: ...]` row per real file
+(symlinks to it don't add rows) instead of failing for the whole sample. Lines over 4096
+chars keep their real start plus `[cut: line has N chars]` in `read_file` and
+`search_source`, never splitting a `\xNN` escape; search still matches the full line. The
+fake backend gives the same text, and the tool descriptions explain both marks. Known
+gaps: text past char 4096 of a line can't be quoted, and the fake has no 64 KiB response
+cap. Left for the podman VM: reader container cleanup.

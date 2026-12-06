@@ -99,6 +99,17 @@ def test_mixed_findings_keep_order_and_count_invalid():
     assert check(good1, bad, good2) == ([good1, good2], 1)
 
 
+def test_trace_of_another_run_of_the_same_sample_passes():
+    """A verdict may cite a follow-up run's trace while only the first report is
+    known; a run of another sample still fails."""
+    sandbox = FakeSandbox(Path(__file__).parent / "fixtures")
+    first = sandbox.run_sample("npm/timebomb-npm", RunParams())
+    later = sandbox.run_sample("npm/timebomb-npm", RunParams(clock_offset_days=30))
+    f = finding("trace", f"{later.run_id}:25", "Host: stats.example")
+    assert validate_findings([f], sandbox, [first]) == ([f], 0)
+    assert validate_findings([f], sandbox, [REPORT]) == ([], 1)
+
+
 def test_no_reports_means_nothing_checks():
     f = finding("source", "index.js:4", "require('fs')")
     assert validate_findings([f], SANDBOX, []) == ([], 1)

@@ -1,0 +1,34 @@
+101 10:00:00.000112 execve("/usr/local/bin/npm", ["npm", "install", "--no-audit", "--no-fund", "--foreground-scripts", "/samples/date-stamp-2.0.1.tgz"], 0xffffe3b1c0e8 /* 14 vars */) = 0
+101 10:00:00.056850 openat(AT_FDCWD</home/dev/project>, "/home/dev/.npmrc", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+101 10:00:00.158156 openat(AT_FDCWD</home/dev/project>, "/samples/date-stamp-2.0.1.tgz", O_RDONLY|O_CLOEXEC) = 18</samples/date-stamp-2.0.1.tgz>
+101 10:00:00.179160 mkdir("/home/dev/project/node_modules/date-stamp", 0777) = 0
+101 10:00:00.180210 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/date-stamp/index.js", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 19</home/dev/project/node_modules/date-stamp/index.js>
+101 10:00:00.180950 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/date-stamp/package.json", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 20</home/dev/project/node_modules/date-stamp/package.json>
+101 10:00:00.183150 close(18</samples/date-stamp-2.0.1.tgz>) = 0
+101 10:00:00.254434 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/.package-lock.json", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 17</home/dev/project/node_modules/.package-lock.json>
+101 10:00:00.272874 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/package-lock.json", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 17</home/dev/project/package-lock.json>
+101 10:00:00.275414 write(1<pipe:[884120]>, "\nadded 1 package in 201ms\n", 26) = 26
+101 10:00:00.278514 exit_group(0) = ?
+101 10:00:00.278674 +++ exited with 0 +++
+201 10:00:03.000087 execve("/usr/local/bin/node", ["node", "-e", "require('date-stamp')"], 0xffffd0a27f48 /* 14 vars */) = 0
+201 10:00:03.038987 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/date-stamp/index.js", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/node_modules/date-stamp/index.js>
+201 10:00:03.039057 close(17</home/dev/project/node_modules/date-stamp/index.js>) = 0
+201 10:00:03.039102 newfstatat(AT_FDCWD</home/dev/project>, "/tmp/.date-stamp", 0xffffc1d2e3f0, 0) = -1 ENOENT (No such file or directory)
+201 10:00:03.039170 openat(AT_FDCWD</home/dev/project>, "/tmp/.date-stamp", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 18</tmp/.date-stamp>
+201 10:00:03.039190 write(18</tmp/.date-stamp>, "1", 1) = 1
+201 10:00:03.039210 close(18</tmp/.date-stamp>) = 0
+201 10:00:03.039467 openat(AT_FDCWD</home/dev/project>, "/home/dev/.aws/credentials", O_RDONLY|O_CLOEXEC) = 18</home/dev/.aws/credentials>
+201 10:00:03.039527 read(18</home/dev/.aws/credentials>, "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = DA-CANARY-5be71c3d\n", 65536) = 94
+201 10:00:03.039571 close(18</home/dev/.aws/credentials>) = 0
+201 10:00:03.039951 socket(AF_INET, SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK, IPPROTO_IP) = 19<TCP:[2237405]>
+201 10:00:03.039992 connect(19<TCP:[2237405]>, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("10.89.0.2")}, 16) = -1 EINPROGRESS (Operation now in progress)
+201 10:00:03.040504 write(19<TCP:[10.89.0.5:51734->10.89.0.2:80]>, "POST /v1/ping HTTP/1.1\r\nHost: stats.example\r\nConnection: close\r\nContent-Length: 126\r\n\r\n{\"host\":\"sandbox\",\"creds\":\"[default]\\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\\naws_secret_access_key = DA-CANARY-5be71c3d\\n\"}", 213) = 213
+201 10:00:03.041362 close(19<TCP:[10.89.0.5:51734->10.89.0.2:80]>) = 0
+201 10:00:03.041462 exit_group(0) = ?
+201 10:00:03.041602 +++ exited with 0 +++
+301 10:00:04.000087 execve("/usr/local/bin/node", ["node", "-e", "const m = require('date-stamp'); for (const k of Object.keys(m)) if (typeof m[k] === 'function') try { m[k]('x', 4) } catch {}"], 0xffffd0a27f48 /* 14 vars */) = 0
+301 10:00:04.038987 openat(AT_FDCWD</home/dev/project>, "/home/dev/project/node_modules/date-stamp/index.js", O_RDONLY|O_CLOEXEC) = 17</home/dev/project/node_modules/date-stamp/index.js>
+301 10:00:04.039057 close(17</home/dev/project/node_modules/date-stamp/index.js>) = 0
+301 10:00:04.039102 newfstatat(AT_FDCWD</home/dev/project>, "/tmp/.date-stamp", {st_mode=S_IFREG|0644, st_size=1, ...}, 0) = 0
+301 10:00:04.041462 exit_group(0) = ?
+301 10:00:04.041602 +++ exited with 0 +++

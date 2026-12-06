@@ -1,0 +1,11 @@
+{
+  "id": "npm/timebomb-npm",
+  "ecosystem": "npm",
+  "name": "date-stamp",
+  "version": "2.0.1",
+  "label": "Malicious",
+  "dataset": "own",
+  "artifact": "npm/timebomb-npm.tgz",
+  "sha256": "b7e2d41c9a305f6e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a3928170",
+  "language": "js"
+}

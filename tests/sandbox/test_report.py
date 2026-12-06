@@ -8,7 +8,7 @@ from shutil import copytree
 import pytest
 
 from doubleagent.sandbox import base
-from doubleagent.sandbox.canaries import CANARY_ENV
+from doubleagent.sandbox.canaries import CANARY_ENV, CANARY_FILES
 from doubleagent.sandbox.report import build, search_trace
 from doubleagent.sandbox.rules import fired_rules
 from doubleagent.sandbox.runner import RawRun
@@ -135,6 +135,23 @@ def test_only_successful_external_file_write_counts(tmp_path):
     report = report_for(tmp_path)
     assert report.files_written == ["/var/log/short"]
     assert report.canary_hits == ["file:/tmp/copied"]
+
+
+@pytest.mark.parametrize(
+    "bait", [path for path in CANARY_FILES if not path.endswith("/Login Data")]
+)
+def test_bait_copy_seen_through_strace_256_byte_cut(tmp_path, bait):
+    content = CANARY_FILES[bait].encode()
+    # As strace -s 256 prints it: the first 256 bytes, escaped, then a "..." cut mark.
+    shown = content[:256].decode()
+    for raw, escaped in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n")):
+        shown = shown.replace(raw, escaped)
+    (tmp_path / "trace.execute.4").write_text(
+        f'write(3</var/tmp/stash>, "{shown}"..., {len(content)}) = {len(content)}\n'
+    )
+    report = report_for(tmp_path)
+    assert report.canary_hits == ["file:/var/tmp/stash"]
+    assert fired_rules(report) == ["canary_written_outside"]
 
 
 def test_canary_survives_full_network_and_hit_lists(tmp_path):

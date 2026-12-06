@@ -43,7 +43,9 @@ def make_server(sandbox: Sandbox) -> MCPServer:
         description="Run the sample once in the network-less sandbox and return its "
         "behavior report. params: phases (install/import/execute), clock_offset_days, "
         "env_set / env_unset (environment changes) and an optional mcp_call (MCP tool "
-        "call to make). Omit params for the default run."
+        "call to make). Omit params for the default run. env_set / env_unset may not "
+        "change PATH, HOME, NODE_OPTIONS, NODE_PATH or keys starting with LD_, "
+        "FAKETIME, DA_, NPM_CONFIG_, PIP_ or PYTHON, and may not set a canary key."
     )
     def run_sample(
         sample_id: str, params: RunParams = DEFAULT_PARAMS

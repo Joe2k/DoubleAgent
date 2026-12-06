@@ -322,7 +322,8 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
     traces = _trace_files(root)
     clones, exes, network_pids = _process_tree(traces)
     # Each phase's first process (lowest pid) is /da/guard, which execs the driver.
-    # ponytail: assumes pids don't wrap within a phase (container pid limit is 256).
+    # ponytail: assumes pids don't wrap within a phase. The container's pid limit caps
+    # processes alive at once, not pid numbers; a wrap needs pid_max (32K-4M) forks.
     phase_roots: dict[str, int] = {}
     for path in traces:
         if (root_pid := _pid(path)) is not None:

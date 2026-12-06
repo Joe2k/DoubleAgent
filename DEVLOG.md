@@ -291,12 +291,19 @@ whether the breaks are real or strace's escaped `\n`; 113 of 420 wrapped cases w
 before, none now. The bait files hold realistic content around each marker (an AWS
 credentials file, an OpenSSH key, a Chrome `Login Data` SQLite file, an `.npmrc` with an
 `_authToken`); the marker set is unchanged and `CANARIES` no longer depends on the marker
-being the last word. The sink answers SMTP (220, EHLO with AUTH PLAIN, DATA) so mail
-clients send the body. conn.log keeps 64 KiB per connection for the first 16 MiB, then
-4 KiB per connection, and stops at 32 MiB; connections past the cap are dropped without a
-mark. dns.log keeps its 16 MiB cap. Left for the podman VM: the mount test, and checking
-that npm's read of the `.npmrc` token causes no canary hit on benign installs. The recorded
-fixtures still show the old one-line bait.
+being the last word. Each text bait's marker starts in its first 100 bytes, so a copy
+still shows it inside strace's 256-byte window; the AWS one is the access key id at byte
+30, so the npm stealer's upload shows it even after its HTTP header. Known gap: `Login Data`'s marker (byte
+4041 of the SQLite page) is past strace's 256-byte window and past the 4 KiB head the sink
+keeps after 16 MiB of conn.log, so a copy or upload of it is seen only through its
+sensitive read. The sink answers SMTP (220, EHLO with AUTH PLAIN, DATA) so mail clients
+send the body. conn.log keeps 64 KiB per connection for the first 16 MiB, then 4 KiB per
+connection, and stops at 32 MiB; connections past the cap are dropped without a mark. The
+logged Host and SNI are cut to 255 chars, so a long Host can't push a record past the
+report's 96 KiB record limit. dns.log keeps its 16 MiB cap; past it lookups are still
+answered, just not logged. Left for the podman VM: the mount test, and checking that npm's
+read of the `.npmrc` token causes no canary hit on benign installs. The recorded fixtures
+still show the old one-line bait.
 
 ## 2026-12-05 — S2 follow-ups (issue #32)
 
@@ -314,7 +321,8 @@ running the renamed `test_followup_isolated_and_cached`.
 
 When the report must cut items, it keeps the important ones: plain processes go first,
 then non-canary sensitive reads, env reads, writes, non-canary network and `stdout_tail`;
-canary-file reads, canary network events and network-touching processes go last. Lists
+then processes that touch the network or carry a canary in argv, then canary-file reads,
+then canary network events (the first canary network event always stays). Lists
 stay in trace order; `network` stays canary-first. `/proc/<pid>/environ` (and task and
 thread-self paths) count as sensitive. Network events are one per connection with `dns`
 and `dst` joined from the sink log (the recorded stealer run goes from 4 events to 1), and

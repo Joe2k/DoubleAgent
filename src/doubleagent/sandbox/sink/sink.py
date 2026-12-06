@@ -13,13 +13,16 @@ from dnslib import QTYPE, RR, A, DNSError, DNSRecord  # ty: ignore[import-not-fo
 LIMIT = 65536  # bytes of each connection kept in its record
 # Past FULL_HEAD_BUDGET of conn.log, later connections are still logged but keep only
 # SHORT_LIMIT bytes of head. LOG_CAP is a hard stop for the host disk: connections after
-# it are dropped and nothing marks that in the log.
+# it are dropped and nothing marks that in the log. Past DNS_LOG_CAP lookups are still
+# answered but no longer logged.
 FULL_HEAD_BUDGET = 16 * 1024**2
 SHORT_LIMIT = 4096
 LOG_CAP = 32 * 1024**2
 DNS_LOG_CAP = 16 * 1024**2
 LOG_DIR = Path("/logs")
 SMTP_PORTS = (25, 587)
+# Host and SNI chars kept, so a long name can't push a record past the report's 96 KiB.
+MAX_NAME = 255
 
 
 def log(name, fields):
@@ -44,14 +47,16 @@ class DNS(asyncio.DatagramProtocol):
         name = str(query.q.qname).rstrip(".")
         if query.q.qtype in (QTYPE.A, QTYPE.ANY):
             reply.add_answer(RR(name, QTYPE.A, rdata=A(IP), ttl=0))
-        log("dns.log", {"dns": name})
         self.transport.sendto(reply.pack(), addr)
+        log("dns.log", {"dns": name})
 
 
 def server_name(data):
     names = []
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.set_servername_callback(lambda _, name, __: names.append(name))
+    context.set_servername_callback(
+        lambda _, name, __: names.append(name and name[:MAX_NAME])
+    )
     incoming = ssl.MemoryBIO()
     incoming.write(data)
     with_ssl = context.wrap_bio(incoming, ssl.MemoryBIO(), server_side=True)
@@ -103,7 +108,7 @@ async def collect(reader, writer):
         header = bytes(head).partition(b"\r\n\r\n")[0]
         host = next(
             (
-                line[5:].strip().decode("ascii", "replace")
+                line[5:].strip()[:MAX_NAME].decode("ascii", "replace")
                 for line in header.split(b"\r\n")
                 if line.lower().startswith(b"host:")
             ),

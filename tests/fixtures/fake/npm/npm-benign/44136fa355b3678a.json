@@ -1,5 +1,5 @@
 {
-  "run_id": "7125cf4618e4-44136fa355b3678a",
+  "run_id": "c10ff7c0616e-44136fa355b3678a",
   "sample_id": "npm/npm-benign",
   "params": {
     "phases": [
@@ -13,31 +13,70 @@
     "mcp_call": null
   },
   "phases": {
-    "install": {
+    "execute": {
       "exit_code": 0,
-      "seconds": 0.23,
+      "seconds": 0.8543168659962248,
       "timed_out": false
     },
     "import": {
       "exit_code": 0,
-      "seconds": 0.04,
+      "seconds": 1.2354797899897676,
       "timed_out": false
     },
-    "execute": {
+    "install": {
       "exit_code": 0,
-      "seconds": 0.04,
+      "seconds": 7.104531705001136,
       "timed_out": false
     }
   },
   "processes": [
     {
       "argv": [
+        "/da/guard",
+        "/da/driver/da-run",
+        "install",
+        "npm"
+      ],
+      "parent": null
+    },
+    {
+      "argv": [
+        "/da/driver/da-run",
+        "install",
+        "npm"
+      ],
+      "parent": null
+    },
+    {
+      "argv": [
         "npm",
         "install",
+        "--offline",
+        "--cache",
+        "/work/npm-cache",
         "--no-audit",
         "--no-fund",
+        "--install-links",
+        "--legacy-peer-deps",
         "--foreground-scripts",
-        "/samples/strpad-2.1.0.tgz"
+        "/work/sample/0"
+      ],
+      "parent": "guard"
+    },
+    {
+      "argv": [
+        "/da/guard",
+        "/da/driver/da-run",
+        "import",
+        "npm"
+      ],
+      "parent": null
+    },
+    {
+      "argv": [
+        "/da/driver/da-run",
+        "import",
+        "npm"
       ],
       "parent": null
     },
@@ -45,32 +84,65 @@
       "argv": [
         "node",
         "-e",
-        "require('strpad')"
+        "require(process.cwd())"
+      ],
+      "parent": "guard"
+    },
+    {
+      "argv": [
+        "/da/guard",
+        "/da/driver/da-run",
+        "execute",
+        "npm"
       ],
       "parent": null
     },
     {
       "argv": [
-        "node",
-        "-e",
-        "const m = require('strpad'); for (const k of Object.keys(m)) if (typeof m[k] === 'function') try { m[k]('x', 4) } catch {}"
+        "/da/driver/da-run",
+        "execute",
+        "npm"
       ],
       "parent": null
     }
   ],
   "sensitive_reads": [],
-  "files_written": [
-    "/home/dev/project/node_modules/strpad/README.md",
-    "/home/dev/project/node_modules/strpad/index.js",
-    "/home/dev/project/node_modules/strpad/package.json",
-    "/home/dev/project/node_modules/strpad/test.js",
-    "/home/dev/project/node_modules/.package-lock.json",
-    "/home/dev/project/package-lock.json"
-  ],
+  "files_written": [],
   "network": [],
-  "env_reads": [],
+  "env_reads": [
+    "GRACEFUL_FS_PLATFORM",
+    "NODE_DEBUG",
+    "TEST_GRACEFUL_FS_GLOBAL_PATCH",
+    "NODE_V8_COVERAGE",
+    "DEBUG_NOPT",
+    "NOPT_DEBUG",
+    "_ISEXE_TEST_PLATFORM_",
+    "AGOLA_GIT_REF",
+    "AC_APPCIRCLE",
+    "APPVEYOR",
+    "CODEBUILD_BUILD_ARN",
+    "TF_BUILD",
+    "bamboo_planKey",
+    "BITBUCKET_COMMIT",
+    "BITRISE_IO",
+    "BUDDY_WORKSPACE_ID",
+    "BUILDKITE",
+    "CIRCLECI",
+    "CIRRUS_CI",
+    "CF_PAGES",
+    "CF_BUILD_ID",
+    "CM_BUILD_ID",
+    "CI_NAME",
+    "DRONE",
+    "DSARI",
+    "EARTHLY_CI",
+    "EAS_BUILD",
+    "GERRIT_PROJECT",
+    "GITEA_ACTIONS",
+    "GITHUB_ACTIONS"
+  ],
   "canary_hits": [],
-  "stdout_tail": "\\nadded 1 package in 222ms\\n",
-  "truncated": false,
-  "trace_lines": 34
+  "stdout_tail": "\\nadded 1 package in 5s\\n",
+  "truncated": true,
+  "trace_lines": 16086
 }

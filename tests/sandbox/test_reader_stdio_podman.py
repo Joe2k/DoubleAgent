@@ -2,8 +2,10 @@
 
 import asyncio
 import hashlib
+import importlib.util
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -232,3 +234,80 @@ def test_benign_sample_through_mcp_stdio_matches_rerecorded_fake(tmp_path):
     assert not (sample_root / "scripts").exists()
     assert not (sample_root / "src").exists()
     assert _podman_readers() == before
+
+
+FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake"
+
+
+def _recorder():
+    spec = importlib.util.spec_from_file_location("record", FAKE / "record.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.podman
+@pytest.mark.skipif(
+    platform.system() != "Linux"
+    or platform.machine().lower() not in {"aarch64", "arm64"}
+    or shutil.which("podman") is None,
+    reason="requires rootless arm64 Podman and built target/sink images",
+)
+def test_real_matches_fake_formats(tmp_path):
+    """npm-stealer through RealSandbox and the recorded FakeSandbox give the same text."""
+    fixture = FAKE / "npm/npm-stealer"
+    sample = Sample.model_validate_json((fixture / "sample.json").read_text())
+    samples = tmp_path / "samples"
+    (samples / sample.artifact).parent.mkdir(parents=True)
+    _recorder().zip_source(fixture / "src", samples / sample.artifact)
+    assert hashlib.sha256((samples / sample.artifact).read_bytes()).hexdigest() == (
+        sample.sha256
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        Manifest(split="dev", seed=1, samples=[sample]).model_dump_json()
+    )
+    real_server = _stdio(
+        [
+            "--manifest",
+            str(manifest),
+            "--samples-root",
+            str(samples),
+            "--runs-root",
+            str(tmp_path / "runs"),
+        ],
+        tmp_path,
+    )
+    fake_server = _stdio(["--fixtures", str(FAKE)], tmp_path)
+    calls = [
+        ("run_sample", {"sample_id": sample.id}),
+        ("list_files", {"sample_id": sample.id}),
+        ("read_file", {"sample_id": sample.id, "path": "index.js"}),
+        ("search_source", {"sample_id": sample.id, "pattern": "collector"}),
+    ]
+    _, real = asyncio.run(_call_stdio(real_server, calls))
+    _, fake = asyncio.run(_call_stdio(fake_server, calls))
+    assert not any(r.is_error for r in [*real.values(), *fake.values()])
+    real_report, fake_report = (
+        BehaviorReport.model_validate(r["run_sample"].structured_content)
+        for r in (real, fake)
+    )
+    assert real_report.run_id == fake_report.run_id
+    assert (
+        real_report.canary_hits == fake_report.canary_hits == ["sink:collector.example"]
+    )
+    assert real_report.sensitive_reads == fake_report.sensitive_reads
+    for tool in ("list_files", "read_file", "search_source"):
+        assert real[tool].content[0].text == fake[tool].content[0].text
+    search = [
+        (
+            "search_trace",
+            {"run_id": real_report.run_id, "pattern": r"writev\(.*Host: collector"},
+        )
+    ]
+    line = re.compile(rf"{real_report.run_id}:\d+: \S+ writev\(\d+<TCP:")
+    for server in (real_server, fake_server):
+        _, found = asyncio.run(_call_stdio(server, search))
+        rows = found["search_trace"].content[0].text.splitlines()
+        assert rows and all(line.match(row) for row in rows), rows

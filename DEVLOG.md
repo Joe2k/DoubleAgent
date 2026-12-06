@@ -309,3 +309,17 @@ canary may be unset but not set. Both backends refuse with `BadRequest` naming t
 an agent sees why. `NODE_ENV`, `CI`, `GITHUB_*` and `RUNNER_*` stay settable as
 experiments. Left for the podman VM: script failures, `node <bin>`, hiding `DA_*`, and
 running the renamed `test_followup_isolated_and_cached`.
+
+## 2026-12-05 — S3 follow-ups (issue #33)
+
+When the report must cut items, it keeps the important ones: plain processes go first,
+then non-canary sensitive reads, env reads, writes, non-canary network and `stdout_tail`;
+canary-file reads, canary network events and network-touching processes go last. Lists
+stay in trace order; `network` stays canary-first. `/proc/<pid>/environ` (and task and
+thread-self paths) count as sensitive. Network events are one per connection with `dns`
+and `dst` joined from the sink log (the recorded stealer run goes from 4 events to 1), and
+`sendto`/`sendmsg` destinations count. Canary DNS names survive the name cap. npm's own
+writes under `/work/app` and its `.npmrc` read are dropped only for the npm the phase's
+own driver started (npm <- `/da/driver/da-run` <- `/da/guard`, the phase's first
+process); an npm or driver started by the package is reported. The fake fixtures were
+recorded with the old builder and need re-recording in the podman VM.

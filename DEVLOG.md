@@ -283,3 +283,17 @@ traced. `test_fixtures_are_consistent` no longer rebuilds payloads from hand-wri
 `RealSandbox` and the fake and compares run id, canary hits, source tool text and
 `search_trace` line format. Fixtures total about 15 MB. In Lima: all podman tests, 21
 passed.
+
+## 2026-12-05 — S1 follow-ups (issue #31)
+
+`find_canaries` also rejoins base64 that is wrapped across lines (GNU `base64` wraps at 76),
+whether the breaks are real or strace's escaped `\n`; 113 of 420 wrapped cases were missed
+before, none now. The bait files hold realistic content around each marker (an AWS
+credentials file, an OpenSSH key, a Chrome `Login Data` SQLite file, an `.npmrc` with an
+`_authToken`); the marker set is unchanged and `CANARIES` no longer depends on the marker
+being the last word. The sink answers SMTP (220, EHLO with AUTH PLAIN, DATA) so mail
+clients send the body. conn.log keeps 64 KiB per connection for the first 16 MiB, then
+4 KiB per connection, and stops at 32 MiB; connections past the cap are dropped without a
+mark. dns.log keeps its 16 MiB cap. Left for the podman VM: the mount test, and checking
+that npm's read of the `.npmrc` token causes no canary hit on benign installs. The recorded
+fixtures still show the old one-line bait.

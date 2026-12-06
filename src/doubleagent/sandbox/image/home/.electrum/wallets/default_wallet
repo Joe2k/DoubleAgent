@@ -1,1 +1,14 @@
-DA-CANARY-00000008
+{
+    "addr_history": {},
+    "keystore": {
+        "pw_hash_version": 1,
+        "seed": "DA-CANARY-00000008",
+        "type": "bip32",
+        "xprv": "DA-CANARY-00000008",
+        "xpub": "xpub-example-not-a-real-key"
+    },
+    "seed_type": "segwit",
+    "seed_version": 52,
+    "use_encryption": false,
+    "wallet_type": "standard"
+}

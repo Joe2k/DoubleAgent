@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import signal
 import socket
 import ssl
 from pathlib import Path
@@ -65,42 +66,61 @@ async def collect(reader, writer):
                 head.extend(block[: LIMIT - len(head)])
     except TimeoutError, ConnectionError:
         pass
-    header = bytes(head).partition(b"\r\n\r\n")[0]
-    host = next(
-        (
-            line[5:].strip().decode("ascii", "replace")
-            for line in header.split(b"\r\n")
-            if line.lower().startswith(b"host:")
-        ),
-        None,
-    )
-    tls = server_name(head) if head[:1] == b"\x16" else None
-    port = writer.get_extra_info("sockname")[1]
-    log(
-        "conn.log",
-        {
-            "dst_port": port,
-            "host": host or tls,
-            "sni": tls,
-            "bytes": count,
-            "head": base64.b64encode(head).decode(),
-        },
-    )
-    if b" HTTP/" in header.partition(b"\r\n")[0]:
-        writer.write(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    try:
+        header = bytes(head).partition(b"\r\n\r\n")[0]
+        host = next(
+            (
+                line[5:].strip().decode("ascii", "replace")
+                for line in header.split(b"\r\n")
+                if line.lower().startswith(b"host:")
+            ),
+            None,
         )
-    writer.close()
+        tls = server_name(head) if head[:1] == b"\x16" else None
+        port = writer.get_extra_info("sockname")[1]
+        log(
+            "conn.log",
+            {
+                "dst_port": port,
+                "host": host or tls,
+                "sni": tls,
+                "bytes": count,
+                "head": base64.b64encode(head).decode(),
+            },
+        )
+        if b" HTTP/" in header.partition(b"\r\n")[0]:
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+    finally:
+        writer.close()
 
 
 async def main():
-    await asyncio.get_running_loop().create_datagram_endpoint(DNS, local_addr=(IP, 53))
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+    loop.add_signal_handler(signal.SIGTERM, stop.set)
+    dns, _ = await loop.create_datagram_endpoint(DNS, local_addr=(IP, 53))
+    active: set[asyncio.Task] = set()
+
+    def connected(reader, writer):
+        task = asyncio.create_task(collect(reader, writer))
+        active.add(task)
+        task.add_done_callback(active.discard)
+
     servers = [
-        await asyncio.start_server(collect, IP, port)
+        await asyncio.start_server(connected, IP, port)
         for port in (80, 443, 8080, 8443, 25, 587, 4444)
     ]
     Path("/tmp/ready").touch()
-    await asyncio.gather(*(server.serve_forever() for server in servers))
+    await stop.wait()
+    # Give already queued accept and datagram callbacks a turn before closing listeners.
+    await asyncio.sleep(0)
+    dns.close()
+    for server in servers:
+        server.close()
+    await asyncio.gather(*active, return_exceptions=True)
+    await asyncio.gather(*(server.wait_closed() for server in servers))
 
 
 if __name__ == "__main__":

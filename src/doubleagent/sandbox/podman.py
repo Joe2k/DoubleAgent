@@ -1,6 +1,8 @@
 """Rootless target and private sink lifecycle. Each context owns one network."""
 
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import uuid
@@ -17,11 +19,22 @@ TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
 
 
+class PodmanError(RuntimeError):
+    """Podman itself failed to run the container (not the sample's own exit)."""
+
+
 @dataclass(frozen=True)
 class SinkInfo:
     ip: str
     log_dir: Path
     network: str
+    container: str
+
+    def drain(self) -> None:
+        """Stop accepting traffic and wait for the sink to flush its accepted connections."""
+        _podman("stop", "--time=5", self.container)
+        if _podman("wait", self.container) != "0":
+            raise RuntimeError("sink did not finish draining its logs")
 
 
 @dataclass(frozen=True)
@@ -102,7 +115,7 @@ def ensure_sink() -> Generator[SinkInfo]:
                 "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
                 name,
             )
-            yield SinkInfo(ip, Path(directory), network)
+            yield SinkInfo(ip, Path(directory), network, name)
         finally:
             try:
                 _podman("rm", "-f", "--time=0", "--ignore", name)
@@ -121,7 +134,56 @@ def run_container(
     inputs: dict[str, Path] | None = None,
     work_volume: str | None = None,
 ) -> ContainerResult:
-    require_rootless_podman()
+    with scratch_volume(64) as evidence_volume:
+        try:
+            return _execute(
+                image,
+                argv,
+                out_dir,
+                env,
+                timeout_s,
+                sink,
+                inputs,
+                work_volume,
+                evidence_volume,
+            )
+        finally:
+            # Traces written before a podman failure are still evidence.
+            _export_output(evidence_volume, out_dir)
+
+
+def _export_output(volume: str, out_dir: Path) -> None:
+    """Copy regular, top-level evidence after the target has stopped."""
+    holder = volume.replace("da-work-", "da-holder-", 1)
+    with subprocess.Popen(
+        ["podman", "cp", f"{holder}:/scratch/.", "-"], stdout=subprocess.PIPE
+    ) as copy:
+        assert copy.stdout is not None
+        total = 0
+        with tarfile.open(fileobj=copy.stdout, mode="r|") as archive:
+            for member in archive:
+                name = Path(member.name)
+                if (
+                    not member.isfile()
+                    or len(name.parts) != 1
+                    or name.name in (".", "..", "stdout.log", "stderr.log")
+                ):
+                    continue
+                total += member.size
+                if total > 64 * 1024**2:
+                    raise ValueError("output export exceeds scratch capacity")
+                data = archive.extractfile(member)
+                if data is not None:
+                    with data, (out_dir / name.name).open("xb") as output:
+                        shutil.copyfileobj(data, output)
+        copy.stdout.close()
+        if copy.wait(timeout=15):
+            raise RuntimeError("could not export container evidence")
+
+
+def _execute(
+    image, argv, out_dir, env, timeout_s, sink, inputs, work_volume, evidence_volume
+):
     name = "da-target-" + uuid.uuid4().hex
     out_dir.mkdir(parents=True, exist_ok=True)
     opts = [
@@ -132,7 +194,7 @@ def run_container(
         "--hostname=dev-laptop",
         "--tmpfs=/home/dev:rw,exec,size=256m,U,mode=0700",
         "-v",
-        f"{out_dir.resolve()}:/out:Z",
+        f"{evidence_volume}:/out",
     ]
     if work_volume is not None:
         if (
@@ -159,7 +221,15 @@ def run_container(
             (out_dir / "stderr.log").open("wb") as stderr,
         ):
             proc = subprocess.run(
-                ["podman", "start", "--attach", name],
+                [
+                    "prlimit",
+                    "--fsize=67108864:67108864",
+                    "--",
+                    "podman",
+                    "start",
+                    "--attach",
+                    name,
+                ],
                 check=False,
                 timeout=timeout_s,
                 stdout=stdout,
@@ -174,7 +244,7 @@ def run_container(
                 )
                 error, exit_code = state.rsplit("|", 1)
                 if error or exit_code != "125":
-                    raise RuntimeError(
+                    raise PodmanError(
                         f"Podman run failed: {error or 'no exit 125 in container'}; "
                         f"see {out_dir / 'stderr.log'}"
                     )
@@ -184,3 +254,40 @@ def run_container(
     finally:
         _podman("rm", "-f", "--time=0", "--ignore", name)
     return ContainerResult(code, code is None, time.monotonic() - started)
+
+
+@contextmanager
+def scratch_volume(size_mib: int = 256) -> Generator[str]:
+    """Keep a size-limited tmpfs mounted between phase containers."""
+    require_rootless_podman()
+    token = uuid.uuid4().hex
+    name = "da-work-" + token
+    holder = "da-holder-" + token
+    _podman(
+        "volume",
+        "create",
+        "--opt=type=tmpfs",
+        "--opt=device=tmpfs",
+        f"--opt=o=size={int(size_mib)}m,mode=1777,nr_inodes=32768",
+        name,
+    )
+    try:
+        _podman(
+            "run",
+            "-d",
+            "--name",
+            holder,
+            *_hardening(),
+            "--network=none",
+            "--entrypoint=sleep",
+            "-v",
+            f"{name}:/scratch",
+            TARGET,
+            "infinity",
+        )
+        yield name
+    finally:
+        try:
+            _podman("rm", "-f", "--time=0", "--ignore", holder)
+        finally:
+            _podman("volume", "rm", name)

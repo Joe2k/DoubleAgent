@@ -1,0 +1,104 @@
+"""Evidence check: drop findings whose quote is not really at the place they cite.
+
+A finding is valid when its (non-blank) quote is a substring of the text at its ref:
+- trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be one
+  of the reports' runs.
+- source `<relpath>:<line>`: that line as `read_file` returns it.
+- report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
+  object item (e.g. a `NetworkEvent`) as its JSON or any of its string fields.
+  report `<field>` with no index: a string field (`stdout_tail`).
+"""
+
+import re
+
+from pydantic import BaseModel
+
+from doubleagent.sandbox.base import MAX_PATTERN_CHARS, Sandbox, SandboxError
+from doubleagent.schemas import BehaviorReport, Finding
+
+_LINE_REF = re.compile(r"(.+):([1-9][0-9]*)")
+_REPORT_REF = re.compile(r"([a-z_]+)(?:\[([0-9]+)\])?")
+
+
+def validate_findings(
+    findings: list[Finding], sandbox: Sandbox, reports: list[BehaviorReport]
+) -> tuple[list[Finding], int]:
+    """The valid findings, in order, and the number of invalid ones. Never raises on
+    bad findings: a malformed ref or a sandbox refusal makes that finding invalid."""
+    valid = [f for f in findings if _is_valid(f, sandbox, reports)]
+    return valid, len(findings) - len(valid)
+
+
+def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bool:
+    if not f.quote.strip():
+        return False
+    try:
+        match f.ref_kind:
+            case "trace":
+                return _in_trace(f, sandbox, {r.run_id for r in reports})
+            case "source":
+                return _in_source(f, sandbox, {r.sample_id for r in reports})
+            case "report":
+                return _in_report(f, reports)
+    except SandboxError:
+        return False
+
+
+def _in_trace(f: Finding, sandbox: Sandbox, run_ids: set[str]) -> bool:
+    m = _LINE_REF.fullmatch(f.ref)
+    if not m or m[1] not in run_ids:
+        return False
+    run_id, line = m[1], m[2]
+    # ponytail: search returns at most MAX_SEARCH_RESULTS lines, so a quote prefix that
+    # matches 50+ earlier lines drops a true finding; add a by-line trace read if seen.
+    hits = sandbox.search_trace(run_id, _escaped_prefix(f.quote))
+    prefix = f"{run_id}:{line}: "
+    return any(h.startswith(prefix) and f.quote in h[len(prefix) :] for h in hits)
+
+
+def _escaped_prefix(quote: str) -> str:
+    """`re.escape` of the longest leading part of `quote` that fits the pattern limit."""
+    pattern = ""
+    for ch in quote:
+        escaped = re.escape(ch)
+        if len(pattern) + len(escaped) > MAX_PATTERN_CHARS:
+            break
+        pattern += escaped
+    return pattern
+
+
+def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
+    m = _LINE_REF.fullmatch(f.ref)
+    if not m:
+        return False
+    path, line = m[1], int(m[2])
+    for sample_id in sample_ids:
+        first = sandbox.read_file(sample_id, path, line, line).split("\n", 1)[0]
+        if f.quote in first.removeprefix(f"{line}: "):
+            return True
+    return False
+
+
+def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
+    m = _REPORT_REF.fullmatch(f.ref)
+    if not m or m[1] not in BehaviorReport.model_fields:
+        return False
+    field, index = m[1], m[2]
+    for report in reports:
+        value = getattr(report, field)
+        if index is None:
+            texts = [value] if isinstance(value, str) else []
+        elif isinstance(value, list) and int(index) < len(value):
+            texts = _item_texts(value[int(index)])
+        else:
+            texts = []
+        if any(f.quote in t for t in texts):
+            return True
+    return False
+
+
+def _item_texts(item: object) -> list[str]:
+    if isinstance(item, BaseModel):
+        fields = [v for v in item.model_dump().values() if isinstance(v, str)]
+        return [item.model_dump_json(), *fields]
+    return [str(item)]

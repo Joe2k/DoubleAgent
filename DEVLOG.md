@@ -263,3 +263,23 @@ writes.
 
 Re-recorded both raw runs after S2 started tracing `writev` and showing install-script
 output, so the stealer trace now holds the exfil request itself.
+
+## 2026-12-05 — S4 review fixes (PR #24)
+
+A symlink loop broke `list_files` and `search_source` for the whole sample: the image's
+Python 3.12 raises `RuntimeError` from `resolve(strict=True)` (3.13+ raises `OSError`), and
+only `OSError`/`ValueError` were skipped. The reader now skips loops too; the stdio test
+plants `loop-a -> loop-b -> loop-a` and failed in Lima before the fix.
+
+`tests/fixtures/fake/` reports and traces are now recorded from real runs of each
+fixture's own `src/` with `tests/fixtures/fake/record.py`, which zips `src/`
+reproducibly, so `sample.json` now names that zip and its real sha256 (run ids changed).
+Sample ids, sources and the injection text are unchanged. mcp-bcc's `send_email` now
+does nothing without a recipient, so the default run (every tool, empty args) stays
+quiet and only the `send_email` follow-up reaches `bcc.example`. Recording exposed two
+S2 gaps, fixed on the S2 branch: npm hid install-script output, and `writev` was not
+traced. `test_fixtures_are_consistent` no longer rebuilds payloads from hand-written
+`write()` lines. New `test_real_matches_fake_formats` runs npm-stealer through
+`RealSandbox` and the fake and compares run id, canary hits, source tool text and
+`search_trace` line format. Fixtures total about 15 MB. In Lima: all podman tests, 21
+passed.

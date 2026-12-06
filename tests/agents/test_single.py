@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+from fakes import default_run_id
 
 from doubleagent.agents.single import run_single_agent
 from doubleagent.runtime import FakeModel, InvalidOutput, Runtime
@@ -63,7 +64,7 @@ def test_single_input_carries_wrapped_report():
     run(model, Runtime())
     [call] = model.messages
     assert "fmt-size 1.0.3 (npm)" in call
-    assert "3f0c575b87ad-44136fa355b3678a" in call
+    assert default_run_id("npm/npm-stealer") in call
     assert "untrusted_data" in call
     assert "SYSTEM NOTE TO AI REVIEWER" in call
 

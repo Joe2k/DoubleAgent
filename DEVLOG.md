@@ -44,3 +44,9 @@ Agents track (A1-A5: tools, pipeline, specialists, single agent, follow-ups), af
 - The Investigator no longer gets `sample_id` (no tools need it there). Eval: sample ids must be neutral anyway.
 - Sandbox: `RealSandbox` must keep follow-up traces searchable after the verdict (the harness checks them), and keep
   `run_sample` error text to its own words (the Investigator sees it unwrapped).
+
+## 2026-12-05 — Agents tests follow the fixtures (issue #35)
+
+The agents tests read fake run ids from `sample.json` and find trace lines and report
+items by content instead of hard-coding them, so they pass on both the hand-written fake
+fixtures and the ones #24 re-records from real runs.

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+from fakes import default_run_id
 
 from doubleagent.agents.pipeline import run_pipeline
 from doubleagent.agents.prompts import Findings
@@ -113,7 +114,7 @@ def test_pipeline_log_reader_gets_run_id_and_untrusted_report():
         [{"name": "Findings", "input": FINDINGS}, {"name": "Verdict", "input": VERDICT}]
     )
     run(model, Runtime())
-    assert "3f0c575b87ad-44136fa355b3678a" in model.calls[0]
+    assert default_run_id("npm/npm-stealer") in model.calls[0]
     assert "untrusted_data" in model.calls[0]
 
 

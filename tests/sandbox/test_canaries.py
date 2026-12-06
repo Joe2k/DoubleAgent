@@ -2,7 +2,7 @@ import base64
 
 import pytest
 
-from doubleagent.sandbox.canaries import CANARIES, CANARY_FILES, find_canaries
+from doubleagent.sandbox.canaries import CANARIES, CANARY_FILES, ROOT, find_canaries
 
 MARKER = min(CANARIES)
 
@@ -51,3 +51,13 @@ def test_canary_set_is_unchanged():
 def test_each_bait_file_holds_one_marker():
     for path, content in CANARY_FILES.items():
         assert len(find_canaries(content)) == 1, path
+
+
+def test_text_bait_markers_start_in_the_first_100_bytes():
+    """strace shows only a buffer's first 256 bytes, and a copy or upload may put headers
+    in front. Login Data is binary SQLite with its cells at the page end: a known gap."""
+    for path in ROOT.rglob("*"):
+        if path.is_file() and path.name != "Login Data":
+            assert path.read_bytes().find(b"DA-CANARY-") in range(100), path
+    # The npm stealer fixture sends this file after ~100 bytes of HTTP header.
+    assert (ROOT / ".aws/credentials").read_bytes().find(b"DA-CANARY-") in range(40)

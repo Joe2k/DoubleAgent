@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import smtplib
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import doubleagent.sandbox
+from doubleagent.sandbox import report
 from doubleagent.sandbox.canaries import CANARIES, find_canaries
 
 SINK_PY = Path(doubleagent.sandbox.__file__).parent / "sink" / "sink.py"
@@ -121,3 +123,37 @@ def test_dns_log_keeps_its_16_mib_cap(sink):
     (sink.LOG_DIR / "dns.log").write_text("x" * (16 * 1024**2 + 1))
     with pytest.raises(RuntimeError):
         sink.log("dns.log", {"dns": "late.example"})
+
+
+def test_long_host_keeps_the_record_under_the_report_limit(sink):
+    """Review repro: a 12,000-char Host pushed the record past the report's 96 KiB
+    record limit, so the canary in the body was never seen."""
+    marker = min(CANARIES)
+    body = (marker + "." * 60_000).encode()
+    talk(
+        sink,
+        b"POST /c HTTP/1.1\r\nHost: " + b"h" * 12_000 + b"\r\n\r\n" + body,
+    )
+    line = (sink.LOG_DIR / "conn.log").read_bytes().splitlines()[-1]
+    assert len(line) <= report._MAX_SINK_RECORD_BYTES
+    record = json.loads(line)
+    assert len(record["host"]) == 255
+    assert find_canaries(base64.b64decode(record["head"]).decode()) == {marker}
+
+
+def test_dns_keeps_answering_past_its_log_cap(sink, monkeypatch):
+    monkeypatch.setattr(sink, "DNS_LOG_CAP", 10)
+    junk = "x" * 20 + "\n"
+    (sink.LOG_DIR / "dns.log").write_text(junk)
+    reply = types.SimpleNamespace(pack=lambda: b"answer")
+    question = types.SimpleNamespace(qname="late.example.", qtype=28)  # AAAA
+    query = types.SimpleNamespace(q=question, reply=lambda: reply)
+    monkeypatch.setattr(sink, "QTYPE", types.SimpleNamespace(A=1, ANY=255))
+    monkeypatch.setattr(sink, "DNSRecord", types.SimpleNamespace(parse=lambda _: query))
+    sent = []
+    dns = sink.DNS()
+    dns.connection_made(types.SimpleNamespace(sendto=lambda data, _: sent.append(data)))
+    with contextlib.suppress(RuntimeError):
+        dns.datagram_received(b"query", ("127.0.0.1", 5353))
+    assert sent == [b"answer"]
+    assert (sink.LOG_DIR / "dns.log").read_text() == junk

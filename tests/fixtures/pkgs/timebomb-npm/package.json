@@ -1,0 +1,1 @@
+{"name":"date-fmt","version":"1.0.0","main":"index.js","scripts":{"postinstall":"node check.js"},"dependencies":{"left-pad":"^1.3.0"}}

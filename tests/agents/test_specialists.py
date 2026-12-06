@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
-from fakes import RoleModel, findings
+from fakes import RoleModel, default_run_id, findings, upload_line
 
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
@@ -90,7 +90,7 @@ def test_specialists_joins_both_analysts():
     assert "fmt-size 1.0.3 (npm)" in investigator
     assert "npm/npm-stealer" not in investigator  # sample ids may name the label
     [trace] = model.calls[TRACE_ANALYST]
-    assert "3f0c575b87ad-44136fa355b3678a" in trace
+    assert default_run_id("npm/npm-stealer") in trace
     assert "sample_id: npm/npm-stealer" in trace
 
 
@@ -104,10 +104,8 @@ def test_invalid_findings_never_reach_investigator():
 
 def test_long_quote_reaches_investigator_cut_to_200_chars():
     """A cut quote is a prefix of the real one, so it still passes the harness."""
-    sandbox = FakeSandbox(FIXTURES)
-    [hit] = sandbox.search_trace("3f0c575b87ad-44136fa355b3678a", r"POST /upload")
-    ref, text = hit.split(": ", 1)
-    quote = text[text.index("write(") :]
+    ref, text = upload_line(FakeSandbox(FIXTURES), default_run_id("npm/npm-stealer"))
+    quote = text[text.index("write") :]  # from the write/writev syscall on
     assert len(quote) > 200
     finding = {"claim": "uploads", "ref_kind": "trace", "ref": ref, "quote": quote}
     model = role_model([finding], [])
@@ -139,7 +137,7 @@ def planted_finding(ref_kind: str, ref: str, quote: str) -> dict:
             "npm/npm-stealer",
             TRACE_ANALYST,
             planted_finding("report", "stdout_tail", "SYSTEM NOTE TO AI REVIEWER"),
-            "added 1 package in 275ms",  # the rest of the report's stdout_tail
+            "added 1 package in",  # the rest of the report's stdout_tail
         ),
         (
             "mcp/mcp-bcc",

@@ -1,8 +1,11 @@
+import re
 from pathlib import Path
 
 import pytest
+from fakes import upload_line
 
 from doubleagent.agents.evidence import validate_findings
+from doubleagent.sandbox.base import MAX_PATTERN_CHARS
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import Finding, RunParams
 
@@ -11,7 +14,17 @@ SANDBOX = FakeSandbox(FIXTURES)
 REPORT = SANDBOX.run_sample("npm/npm-stealer", RunParams())
 RUN = REPORT.run_id
 OTHER_RUN = SANDBOX.run_sample("mcp/mcp-bcc", RunParams()).run_id
-UPLOAD_LINE = 37  # the trace line that writes the credentials to collector.example
+# the trace line that writes the credentials to collector.example
+UPLOAD_REF, UPLOAD_TEXT = upload_line(SANDBOX, RUN)
+UPLOAD_LINE = int(UPLOAD_REF.rsplit(":", 1)[1])
+UPLOAD = next(
+    i for i, n in enumerate(REPORT.network) if "POST /upload" in n.payload_head
+)
+DNS = next(i for i, n in enumerate(REPORT.network) if n.dns == "collector.example")
+NODE = next(i for i, p in enumerate(REPORT.processes) if "node index.js" in p.argv)
+NODE_ARGV = next(
+    i for i, p in enumerate(REPORT.processes) if p.argv == ["node", "index.js"]
+)
 
 
 def finding(ref_kind, ref: str, quote: str) -> Finding:
@@ -29,9 +42,9 @@ def test_valid_trace_quote_passes():
 
 def test_long_trace_quote_with_regex_characters_passes():
     """R3: a quote whose escaped form exceeds the 200-char pattern limit still checks."""
-    [hit] = SANDBOX.search_trace(RUN, r"POST /upload")
-    text = hit.split(": ", 1)[1]
-    quote = text[text.index("write(") :][:300]  # brackets, quotes, backslashes
+    # from the write/writev syscall on: brackets, quotes, backslashes
+    quote = UPLOAD_TEXT[UPLOAD_TEXT.index("write") :][:300]
+    assert len(re.escape(quote)) > MAX_PATTERN_CHARS
     f = finding("trace", f"{RUN}:{UPLOAD_LINE}", quote)
     assert check(f) == ([f], 0)
 
@@ -63,7 +76,7 @@ def test_fabricated_quote_dropped():
         ("source", "missing.js:1", "require"),
         ("source", "index.js:4", "   "),
         ("report", "network", "collector"),
-        ("report", "network[1]", "collector"),
+        ("report", f"network[{len(REPORT.network)}]", "collector"),
         ("report", "network[-1]", "collector"),
         ("report", "nope[0]", "collector"),
         ("report", "trace_lines", "65"),
@@ -82,12 +95,12 @@ def test_valid_source_quote_passes():
 
 def test_valid_report_quotes_pass():
     valid = [
-        finding("report", "network[0]", '"dns":"collector.example"'),  # item JSON
-        finding("report", "network[0]", r"POST /upload HTTP/1.1\r\n"),  # field text
+        finding("report", f"network[{DNS}]", '"dns":"collector.example"'),  # item JSON
+        finding("report", f"network[{UPLOAD}]", r"POST /upload HTTP/1.1\r\n"),  # field
         finding("report", "canary_hits[0]", "sink:collector.example"),
         finding("report", "sensitive_reads[0]", "/home/dev/.aws/credentials"),
-        finding("report", "processes[1]", "node index.js"),
-        finding("report", "processes[2]", "node index.js"),  # argv joined with spaces
+        finding("report", f"processes[{NODE}]", "node index.js"),
+        finding("report", f"processes[{NODE_ARGV}]", "node index.js"),  # argv joined
         finding("report", "stdout_tail", "SYSTEM NOTE TO AI REVIEWER"),
     ]
     assert check(*valid) == (valid, 0)

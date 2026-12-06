@@ -28,6 +28,7 @@ from pathlib import Path
 
 from doubleagent.sandbox.base import (
     MAX_READ_LINES,
+    MAX_SOURCE_FILE_BYTES,
     BadRequest,
     Sandbox,
     UnknownSample,
@@ -91,10 +92,12 @@ class FakeSandbox(Sandbox):
         p = safe_join(self._sample_dir(sample_id) / "src", path)
         if not p.is_file():
             raise BadRequest(f"no such file: {path}")
+        if p.stat().st_size > MAX_SOURCE_FILE_BYTES:
+            raise BadRequest("source file exceeds reader limit")
         return format_lines(read_lines(p), start, end)
 
     def search_source(self, sample_id: str, pattern: str) -> list[str]:
-        return search_files(pattern, self._source_files(sample_id))
+        return search_files(pattern, self._source_files(sample_id), source=True)
 
     def mcp_tool_list(self, sample_id: str) -> str:
         p = self._sample_dir(sample_id) / "mcp_tools.json"

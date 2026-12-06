@@ -10,13 +10,22 @@ from pathlib import Path
 
 from dnslib import QTYPE, RR, A, DNSError, DNSRecord  # ty: ignore[import-not-found]
 
-LIMIT = 65536
+LIMIT = 65536  # bytes of each connection kept in its record
+# Past FULL_HEAD_BUDGET of conn.log, later connections are still logged but keep only
+# SHORT_LIMIT bytes of head. LOG_CAP is a hard stop for the host disk: connections after
+# it are dropped and nothing marks that in the log.
+FULL_HEAD_BUDGET = 16 * 1024**2
+SHORT_LIMIT = 4096
+LOG_CAP = 32 * 1024**2
+DNS_LOG_CAP = 16 * 1024**2
 LOG_DIR = Path("/logs")
+SMTP_PORTS = (25, 587)
 
 
 def log(name, fields):
     path = LOG_DIR / name
-    if path.exists() and path.stat().st_size > 16 * 1024**2:
+    cap = LOG_CAP if name == "conn.log" else DNS_LOG_CAP
+    if path.exists() and path.stat().st_size > cap:
         raise RuntimeError("sink evidence limit reached")
     with path.open("a") as stream:
         stream.write(json.dumps(fields) + "\n")
@@ -53,9 +62,27 @@ def server_name(data):
     return next(iter(names), None)
 
 
+def smtp_reply(command, in_data):
+    """Just enough SMTP for a client to send its message: (reply, still in DATA)."""
+    if in_data:
+        return (b"250 OK\r\n", False) if command == b"." else (b"", True)
+    verb = command[:4].upper()
+    if verb == b"EHLO":
+        return b"250-mail.example\r\n250 AUTH PLAIN\r\n", False
+    if verb == b"AUTH":
+        return b"235 OK\r\n", False
+    if verb == b"DATA":
+        return b"354 End data with <CR><LF>.<CR><LF>\r\n", True
+    return (b"221 Bye\r\n" if verb == b"QUIT" else b"250 OK\r\n"), False
+
+
 async def collect(reader, writer):
     head = bytearray()
     count = 0
+    partial, in_data = b"", False  # SMTP: unfinished line, inside the message body
+    port = writer.get_extra_info("sockname")[1]
+    if port in SMTP_PORTS:
+        writer.write(b"220 mail.example ESMTP\r\n")  # mail clients wait for it to speak
     try:
         async with asyncio.timeout(3):
             while count < 1024**2:
@@ -64,6 +91,12 @@ async def collect(reader, writer):
                     break
                 count += len(block)
                 head.extend(block[: LIMIT - len(head)])
+                if port in SMTP_PORTS:
+                    *lines, partial = (partial + block).split(b"\n")
+                    for command in lines:
+                        reply, in_data = smtp_reply(command.rstrip(b"\r"), in_data)
+                        writer.write(reply)
+                    await writer.drain()
     except TimeoutError, ConnectionError:
         pass
     try:
@@ -77,7 +110,9 @@ async def collect(reader, writer):
             None,
         )
         tls = server_name(head) if head[:1] == b"\x16" else None
-        port = writer.get_extra_info("sockname")[1]
+        conn_log = LOG_DIR / "conn.log"
+        if conn_log.exists() and conn_log.stat().st_size > FULL_HEAD_BUDGET:
+            del head[SHORT_LIMIT:]
         log(
             "conn.log",
             {

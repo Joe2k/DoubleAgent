@@ -6,6 +6,7 @@ output with the helpers in `sandbox/text.py`, so agents see identical text from 
 
 from typing import Protocol
 
+from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.schemas import BehaviorReport, RunParams
 
 MAX_PATTERN_CHARS = 200  # longest regex accepted by search_trace / search_source
@@ -14,6 +15,18 @@ SEARCH_TIMEOUT_SECONDS = 2.0  # total regex time per search call, across all lin
 MAX_READ_LINES = 200  # most lines one read_file call returns
 STDOUT_TAIL_CHARS = 2048  # BehaviorReport.stdout_tail length, after escaping
 # PAYLOAD_HEAD_CHARS (512) lives in schemas.py, where the NetworkEvent validator uses it.
+# Env keys the image, da-run or the runner set (or that npm/pip/node/python read as their
+# own config): a run's env change must not undo them, e.g. a FAKETIME in env_set would
+# cancel clock_offset_days and NPM_CONFIG_NODE_OPTIONS would drop the env hook.
+SANDBOX_ENV_KEYS = ("PATH", "HOME", "NODE_OPTIONS", "NODE_PATH")
+SANDBOX_ENV_PREFIXES = (
+    "LD_",
+    "FAKETIME",
+    "DA_",
+    "NPM_CONFIG_",
+    "PIP_",
+    "PYTHON",
+)
 
 
 class SandboxError(Exception):
@@ -26,6 +39,25 @@ class UnknownSample(SandboxError, KeyError):
 
 class BadRequest(SandboxError, ValueError):
     """Bad path, bad/oversized/timed-out pattern, bad line range, or no such run."""
+
+
+def refuse_sandbox_env(params: RunParams) -> None:
+    """`BadRequest` naming the first env key in `params` that the sandbox controls.
+
+    Unsetting a canary key is allowed (it only removes the bait); setting one is not.
+    """
+    canaries = {k.upper() for k in CANARY_ENV}
+    unset = (k for k in params.env_unset if k.upper() not in canaries)
+    for key in sorted({*params.env_set, *unset}):
+        upper = key.upper()
+        if (
+            upper in SANDBOX_ENV_KEYS
+            or upper in canaries
+            or upper.startswith(SANDBOX_ENV_PREFIXES)
+        ):
+            raise BadRequest(
+                f"env key {key} is set by the sandbox; it cannot be changed"
+            )
 
 
 class Sandbox(Protocol):

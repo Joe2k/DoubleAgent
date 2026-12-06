@@ -41,6 +41,8 @@ class RealSandbox(Sandbox):
         sample = self._sample(sample_id)
         try:
             raw = runner.run_in_sandbox(sample, params)
+        except BadRequest:
+            raise
         except (ValueError, OSError) as exc:
             raise BadRequest("sample could not be run") from exc
         self._runs[raw.run_id] = raw.dir

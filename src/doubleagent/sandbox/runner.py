@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from doubleagent.sandbox import podman, staging
+from doubleagent.sandbox.base import refuse_sandbox_env
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
 SAMPLES = Path(__file__).parents[3] / "data" / "samples"
@@ -23,6 +24,8 @@ _ALLOWED_EVIDENCE = re.compile(
     r"(?:stdout|stderr)\.log|trace\.[a-z]+\.\d+|mcp_tools\.json|env\.log"
 )
 _MAX_EVIDENCE_FILE = 16 * 1024 * 1024
+# Put where an over-limit trace lost its middle; report.build sets `truncated` on it.
+TRACE_CUT = b"[doubleagent] trace cut here: the middle was over the size limit\n"
 
 
 @dataclass(frozen=True)
@@ -102,16 +105,25 @@ def _copy_evidence(source: Path, dest: Path) -> None:
         if not _ALLOWED_EVIDENCE.fullmatch(entry.name):
             continue
         info = entry.lstat()
-        if (
-            not entry.is_file()
-            or entry.is_symlink()
-            or info.st_size > _MAX_EVIDENCE_FILE
-        ):
+        if not entry.is_file() or entry.is_symlink():
             continue
-        name = entry.name
-        target = dest / name
-        with entry.open("rb") as incoming, target.open("ab") as outgoing:
-            shutil.copyfileobj(incoming, outgoing)
+        target = dest / entry.name
+        if info.st_size <= _MAX_EVIDENCE_FILE:
+            with entry.open("rb") as incoming, target.open("ab") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+        elif entry.name.startswith("trace."):
+            target.write_bytes(_cut_middle(entry))
+
+
+def _cut_middle(path: Path) -> bytes:
+    """Whole lines from the head and tail of a file, TRACE_CUT between, within the limit."""
+    half = (_MAX_EVIDENCE_FILE - len(TRACE_CUT)) // 2
+    with path.open("rb") as stream:
+        head = stream.read(half)
+        # One byte more, so a tail that already starts a line keeps that line.
+        stream.seek(-half - 1, os.SEEK_END)
+        tail = stream.read()
+    return head[: head.rfind(b"\n") + 1] + TRACE_CUT + tail.partition(b"\n")[2]
 
 
 def prefetch_dependencies(sample: Sample) -> Path:
@@ -158,6 +170,7 @@ def _phases(sample: Sample, params: RunParams) -> tuple[str, ...]:
 
 def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
     params = params or RunParams()
+    refuse_sandbox_env(params)
     artifact = artifact_path(sample)
     run_id = f"{sample.sha256[:12]}-{params.key()}"
     RUNS.mkdir(parents=True, exist_ok=True)

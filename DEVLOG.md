@@ -297,3 +297,15 @@ clients send the body. conn.log keeps 64 KiB per connection for the first 16 MiB
 mark. dns.log keeps its 16 MiB cap. Left for the podman VM: the mount test, and checking
 that npm's read of the `.npmrc` token causes no canary hit on benign installs. The recorded
 fixtures still show the old one-line bait.
+
+## 2026-12-05 — S2 follow-ups (issue #32)
+
+A trace file over 16 MiB keeps whole lines from its start and end with a `[doubleagent]
+trace cut` line between them, and the report sets `truncated`. Accepted limit: a sample
+can pad its trace so some syscalls land in the cut middle. `env_set` / `env_unset` can no
+longer change what the sandbox controls: `PATH`, `HOME`, `NODE_OPTIONS`, `NODE_PATH` and
+the prefixes `LD_`, `FAKETIME`, `DA_`, `NPM_CONFIG_`, `PIP_`, `PYTHON` (any case), and a
+canary may be unset but not set. Both backends refuse with `BadRequest` naming the key, so
+an agent sees why. `NODE_ENV`, `CI`, `GITHUB_*` and `RUNNER_*` stay settable as
+experiments. Left for the podman VM: script failures, `node <bin>`, hiding `DA_*`, and
+running the renamed `test_followup_isolated_and_cached`.

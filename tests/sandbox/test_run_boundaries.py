@@ -46,12 +46,12 @@ def test_followup_isolated_and_cached(tmp_path, monkeypatch):
 import os, time, urllib.request
 print("TIME", int(time.time()))
 print("BAIT", "DA_TEST_TOKEN" in os.environ)
-if os.getenv("DA_FIXTURE_PING") == "yes":
+if os.getenv("FIXTURE_PING") == "yes":
     with urllib.request.urlopen("http://probe.example/s1-literal",timeout=3) as response:
         print(response.status)
 """,
     )
-    first_params = RunParams(phases=("execute",), env_set={"DA_FIXTURE_PING": "yes"})
+    first_params = RunParams(phases=("execute",), env_set={"FIXTURE_PING": "yes"})
     raw = runner.run_in_sandbox(sample, first_params)
     assert raw.phases["execute"].exit_code == 0, (raw.dir / "stderr.log").read_text()
     assert "probe.example" in (raw.dir / "sink/dns.log").read_text()

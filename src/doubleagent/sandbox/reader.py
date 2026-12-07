@@ -1,6 +1,7 @@
 """Read and search extracted source without ever importing or executing it."""
 
 import json
+import os
 import subprocess
 import threading
 import uuid
@@ -9,6 +10,44 @@ from pathlib import Path
 from doubleagent.sandbox import podman
 from doubleagent.sandbox.base import MAX_PATTERN_CHARS, MAX_READ_LINES, BadRequest
 from doubleagent.sandbox.observed import require_rootless_podman
+
+ROLE_LABEL = "doubleagent.role=reader"
+OWNER_LABEL = "doubleagent.owner_pid"
+
+
+def _process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # alive, but owned by another user
+    return True
+
+
+def remove_leftover_readers() -> None:
+    """Remove reader containers whose server process is gone.
+
+    Readers of servers that are still running, in this or another process, are kept.
+    """
+    require_rootless_podman()
+    listed = subprocess.run(
+        ["podman", "ps", "-a", "--filter", f"label={ROLE_LABEL}", "--format", "json"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    for container in json.loads(listed.stdout) or []:
+        owner = (container.get("Labels") or {}).get(OWNER_LABEL, "")
+        if owner.isdigit() and int(owner) > 0 and _process_alive(int(owner)):
+            continue
+        subprocess.run(
+            ["podman", "rm", "-f", "--time=0", "--ignore", container["Id"]],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
 
 
 class SourceReader:
@@ -31,8 +70,11 @@ class SourceReader:
         command = [
             "run",
             "-d",
+            "--rm",
             "--name",
             self.name,
+            f"--label={ROLE_LABEL}",
+            f"--label={OWNER_LABEL}={os.getpid()}",
             "--network=none",
             *podman._hardening(),
             "--entrypoint=/usr/bin/sleep",

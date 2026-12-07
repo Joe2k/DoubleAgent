@@ -9,9 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from doubleagent.sandbox import runner
+from doubleagent.sandbox import podman, runner
+from doubleagent.sandbox import reader as reader_module
+from doubleagent.sandbox import real as real_module
 from doubleagent.sandbox.base import BadRequest
 from doubleagent.sandbox.fake import FakeSandbox
+from doubleagent.sandbox.reader import SourceReader
 from doubleagent.sandbox.real import RealSandbox
 from doubleagent.schemas import RunParams, Sample
 
@@ -217,3 +220,92 @@ def test_cut_does_not_split_an_escape(tmp_path):
     driver = invoke({"op": "read", "root": str(src), "path": "min.js"})
     assert json.loads(driver.stdout)["ok"] == expected
     assert fake.read_file("npm/x", "min.js") == expected
+
+
+def test_reader_container_is_labeled_and_removed_when_stopped(tmp_path, monkeypatch):
+    artifact = tmp_path / "sample.zip"
+    artifact.write_bytes(b"zip")
+    commands = []
+
+    def run(command, **_kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, '{"ok": ["a.py"]}', "")
+
+    monkeypatch.setattr(reader_module, "require_rootless_podman", lambda: None)
+    monkeypatch.setattr(reader_module.subprocess, "run", run)
+    with SourceReader(artifact) as source:
+        assert source.list_files() == ["a.py"]
+    start = commands[0]
+    assert start[:4] == ["podman", "run", "-d", "--rm"]
+    assert "--label=doubleagent.role=reader" in start
+    assert f"--label=doubleagent.owner_pid={os.getpid()}" in start
+    hardening = podman._hardening()
+    index = start.index(hardening[0])
+    assert start[index : index + len(hardening)] == hardening
+    assert commands[-1][:3] == ["podman", "rm", "-f"]
+
+
+def test_leftover_readers_of_finished_processes_are_removed(monkeypatch):
+    finished = subprocess.Popen([sys.executable, "-c", "pass"])
+    finished.wait()
+    listed = [
+        {"Id": "mine", "Labels": {"doubleagent.owner_pid": str(os.getpid())}},
+        {"Id": "dead", "Labels": {"doubleagent.owner_pid": str(finished.pid)}},
+        {"Id": "unowned", "Labels": {"doubleagent.role": "reader"}},
+    ]
+    commands = []
+
+    def run(command, **_kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps(listed), "")
+
+    monkeypatch.setattr(reader_module, "require_rootless_podman", lambda: None)
+    monkeypatch.setattr(reader_module.subprocess, "run", run)
+    reader_module.remove_leftover_readers()
+    assert "label=doubleagent.role=reader" in commands[0]
+    assert [c[-1] for c in commands[1:]] == ["dead", "unowned"]
+
+
+def test_backend_close_keeps_going_when_one_reader_fails(tmp_path, monkeypatch, caplog):
+    artifact = tmp_path / "sample.zip"
+    artifact.write_bytes(b"zip")
+    closed = []
+
+    def close(reader):
+        closed.append(reader)
+        if len(closed) == 1:
+            raise RuntimeError("could not remove source reader container")
+
+    monkeypatch.setattr(SourceReader, "close", close)
+    backend = RealSandbox({})
+    readers = {"npm/a": SourceReader(artifact), "npm/b": SourceReader(artifact)}
+    backend._readers.update(readers)
+    backend.close()
+    assert closed == list(readers.values())
+    assert backend._readers == {}
+    assert "npm/a" in caplog.text
+
+
+def test_reader_is_created_when_leftover_cleanup_fails(tmp_path, monkeypatch, caplog):
+    artifact = tmp_path / "sample.zip"
+    artifact.write_bytes(b"zip")
+
+    def fail():
+        raise subprocess.TimeoutExpired(["podman", "ps"], 30)
+
+    monkeypatch.setattr(real_module, "remove_leftover_readers", fail)
+    monkeypatch.setattr(runner, "artifact_path", lambda _sample: artifact)
+    sample = Sample(
+        id="npm/x",
+        ecosystem="npm",
+        name="x",
+        version="1",
+        label="Safe",
+        dataset="own",
+        artifact="sample.zip",
+        sha256="a" * 64,
+        language="js",
+    )
+    backend = RealSandbox({sample.id: sample})
+    assert isinstance(backend._reader(sample), SourceReader)
+    assert "could not remove leftover readers" in caplog.text

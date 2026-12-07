@@ -165,10 +165,10 @@ def _sizes(text: str) -> dict[str, int]:
 
 
 def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    from doubleagent.eval import builders, dataset, select
+    from doubleagent.eval import dataset, select
 
     if args.data_cmd == "build":
-        _data_build(parser, args, builders)
+        _data_build(parser, args)
         return
     if args.data_cmd == "freeze":
         try:
@@ -196,7 +196,9 @@ def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         print(f"{split}: {len(manifest.samples)} samples")
 
 
-def _data_build(parser: argparse.ArgumentParser, args: argparse.Namespace, builders):
+def _data_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    from doubleagent.eval import builders
+
     if args.fetch_only:
         try:
             got = builders.fetch_built()

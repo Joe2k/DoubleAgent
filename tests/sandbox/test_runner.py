@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import shutil
 import sys
@@ -355,6 +357,121 @@ def test_forkbomb_contained_by_pids_limit(tmp_path, monkeypatch, podman_ready):
     traces = "".join(p.read_text() for p in raw.dir.glob("trace.install.*"))
     assert "EAGAIN" in traces  # clone refused: the pids limit held
     assert raw.phases["install"].seconds < 60
+
+
+@pytest.mark.podman
+def test_failing_skill_script_does_not_stop_the_next(
+    tmp_path, monkeypatch, podman_ready
+):
+    """The phase still fails, and the sample sees no DA_* key but the canary."""
+    fixture = sample(
+        tmp_path, monkeypatch, "skill-fail", "skill", zip_password="fixture-password"
+    )
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["execute"].exit_code == 3
+    stdout = (raw.dir / "stdout.log").read_text()
+    assert "SECOND_RAN" in stdout
+    assert {line for line in stdout.splitlines() if line.startswith("SEEN ")} == {
+        f"SEEN {key}" for key in CANARY_ENV
+    }
+
+
+@pytest.mark.podman
+def test_npm_bin_without_exec_bit_runs_through_node(
+    tmp_path, monkeypatch, podman_ready
+):
+    """Without the install phase the bin keeps the zip's mode, which has no exec bit."""
+    fixture = sample(tmp_path, monkeypatch, "npm-benign")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
+    assert raw.phases["execute"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert "NPM_BIN_OK" in (raw.dir / "stdout.log").read_text()
+
+
+@pytest.mark.podman
+def test_failing_console_script_does_not_stop_the_next(
+    tmp_path, monkeypatch, podman_ready
+):
+    fixture = sample(tmp_path, monkeypatch, "pypi-fail", "pypi")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "execute")))
+    assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert raw.phases["execute"].exit_code != 0
+    assert "PYPI_SECOND_OK" in (raw.dir / "stdout.log").read_text()
+
+
+@pytest.mark.podman
+def test_failing_mcp_tool_does_not_stop_the_next(tmp_path, monkeypatch, podman_ready):
+    fixture = sample(
+        tmp_path, monkeypatch, "mcp-fail", "mcp", mcp_command=["python3", "server.py"]
+    )
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert raw.phases["execute"].exit_code != 0
+    assert "MCP_SECOND_OK" in (raw.dir / "stderr.log").read_text()
+
+
+def load_driver(monkeypatch, work: Path):
+    """da-run as a module, with its /work paths moved under `work`."""
+    driver = Path(runner.__file__).with_name("image") / "driver"
+    monkeypatch.syspath_prepend(str(driver))
+    loader = importlib.machinery.SourceFileLoader("da_run", str(driver / "da-run"))
+    spec = importlib.util.spec_from_loader("da_run", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    for name, path in (
+        ("WORK", work),
+        ("TREE", work / "sample"),
+        ("VENV", work / "venv"),
+        ("APP", work / "app"),
+    ):
+        monkeypatch.setattr(module, name, path)
+    (work / "sample/pkg").mkdir(parents=True)
+    (work / "root.txt").write_text("pkg")
+    return module, work / "sample/pkg"
+
+
+def test_driver_runs_every_skill_script_and_hides_its_own_env(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    monkeypatch.setenv("DA_PASSWORD", "fixture-password")
+    for key, value in CANARY_ENV.items():
+        monkeypatch.setenv(key, value)
+    scripts = root / "scripts"
+    scripts.mkdir()
+    (scripts / "a.sh").write_text("exit 3\n")
+    (scripts / "b.sh").write_text("env | grep '^DA_' | cut -d= -f1 > seen.txt\n")
+    (scripts / "c").write_text("not executable, no known suffix\n")
+    driver.run_phase("execute", "skill")
+    assert driver.FAILURES == [3, 3, 126, 126]
+    assert (root / "seen.txt").read_text().split() == sorted(CANARY_ENV)
+
+
+def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):
+    if shutil.which("node") is None:
+        pytest.skip("requires node")
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "x", "bin": {"x": "bin.js"}}')
+    bin_js = root / "bin.js"
+    bin_js.write_text("#!/no/such/node\nrequire('fs').writeFileSync('ran', '')\n")
+    bin_js.chmod(0o644)
+    driver.run_phase("execute", "npm")
+    assert driver.FAILURES == []
+    assert (root / "ran").exists()
+
+
+def test_driver_runs_other_npm_bins_with_their_shebang(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "x", "bin": "run.sh"}')
+    script = root / "run.sh"
+    script.write_text("#!/bin/sh\ntouch ran\n")
+    script.chmod(0o644)
+    driver.run_phase("execute", "npm")
+    assert driver.FAILURES == []
+    assert (root / "ran").exists()
+
+
+def test_driver_canary_keys_match_the_host(monkeypatch, tmp_path):
+    driver, _ = load_driver(monkeypatch, tmp_path)
+    assert set(driver.CANARY_ENV_KEYS) == set(CANARY_ENV)
 
 
 def test_oversized_trace_keeps_head_and_tail_and_marks_report(

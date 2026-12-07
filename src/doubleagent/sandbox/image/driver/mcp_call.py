@@ -47,11 +47,21 @@ async def main():
                 {"name": t["name"], "args": minimal(t["inputSchema"])} for t in records
             ]
         )
+        # One failing tool must not stop the rest; the phase still fails.
+        failed = False
         for item in calls:
-            result = await session.call_tool(item["name"], arguments=item["args"])
+            try:
+                result = await session.call_tool(item["name"], arguments=item["args"])
+            # McpError in the image's mcp 1.x, MCPError in 2.x; a closed stream too.
+            except Exception as error:  # noqa: BLE001
+                print(f"MCP tool {item['name']} raised: {error}", file=sys.stderr)
+                failed = True
+                continue
             if result.model_dump(by_alias=True).get("isError"):
-                raise ValueError("MCP tool returned an error")
+                print(f"MCP tool {item['name']} returned an error", file=sys.stderr)
+                failed = True
+        return failed
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(1 if asyncio.run(main()) else 0)

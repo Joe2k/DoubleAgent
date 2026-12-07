@@ -170,7 +170,7 @@ def test_real_model_accounting_without_network(
     assert (usage.input_tokens, usage.output_tokens) == (40, 20)
     assert usage.cost_usd == pytest.approx(0.02)
     assert bodies[0]["model"] == MODELS["small"]
-    assert bodies[0]["provider"] == {"data_collection": "deny"}
+    assert bodies[0]["provider"] == {"data_collection": "deny", "ignore": ["groq"]}
     assert len(llm_log.read_text().splitlines()) == 2
 
 

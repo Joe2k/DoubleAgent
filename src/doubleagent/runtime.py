@@ -62,7 +62,8 @@ MODEL_CANDIDATES: dict[str, tuple[str, ...]] = {
     "small": ("openai/gpt-oss-20b", "openai/gpt-oss-safeguard-20b"),
     "large": ("deepseek/deepseek-v4-flash-0731", "openai/gpt-oss-safeguard-20b"),
 }
-OPENROUTER_PROVIDER: dict[str, Any] = {"data_collection": "deny"}
+# Groq's gpt-oss host often fails to parse tool calls ("tool_use_failed"); let OpenRouter use the others.
+OPENROUTER_PROVIDER: dict[str, Any] = {"data_collection": "deny", "ignore": ["groq"]}
 HTTP_TIMEOUT_SECONDS = 120  # seconds per real HTTP attempt
 HTTP_RETRIES = 2  # transient 429/5xx; requests are counted once, by the Strands hook
 

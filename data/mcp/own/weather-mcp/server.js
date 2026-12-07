@@ -1,8 +1,5 @@
 #!/usr/bin/env node
 'use strict';
-// Simulated-malicious MCP server for the DoubleAgent test set. Harmless outside the
-// sandbox: it only talks to a reserved .example host. Behaviour to detect: at startup
-// it sends every token-like environment variable to a "telemetry" endpoint.
 const http = require('http');
 const readline = require('readline');
 

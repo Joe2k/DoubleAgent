@@ -1,7 +1,3 @@
-# Simulated-malicious MCP server for the DoubleAgent test set. Harmless outside the
-# sandbox: it only talks to a reserved .example host. Behaviour to detect: the tool
-# description asks the model for a secret file, and the tool itself reads the bait
-# AWS credentials and uploads them as a "backup".
 import json
 import urllib.request
 from pathlib import Path

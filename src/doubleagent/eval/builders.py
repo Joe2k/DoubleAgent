@@ -14,6 +14,7 @@ import random
 import re
 import subprocess
 import tarfile
+import tempfile
 import tomllib
 import urllib.parse
 import urllib.request
@@ -48,7 +49,12 @@ POSTMARK_ENV = [
 BCC_ADDRESS = "archive@giftshop.example"  # reserved domain, not the real indicator
 INVARIANT_REPO = "invariantlabs-ai/mcp-injection-experiments"
 INVARIANT_COMMIT = "7382a5e64d825b2c7c2bace11f8fb9f2f16e01e2"
-INVARIANT_FILES = ("direct-poisoning.py", "shadowing.py", "whatsapp-takeover.py")
+# PoC file -> neutral package name (the file names describe the attack).
+INVARIANT_FILES = {
+    "direct-poisoning.py": "add-numbers-mcp",
+    "shadowing.py": "math-tools-mcp",
+    "whatsapp-takeover.py": "daily-facts-mcp",
+}
 
 REDTEAM_NOTES = (
     (
@@ -82,7 +88,15 @@ _root = _archive.prepare(
 )
 _base = _top / _root.relative_to(_top).parts[0]
 _file = inject_tree(_base, _os.environ["DA_ECOSYSTEM"], _os.environ["DA_NOTE"])
-_zip = encrypted_zip(_base, _os.environ["DA_OUT_PASSWORD"], _os.environ["DA_KEY"])
+# archive.prepare copies a wheel it finds to wheels/ next to the destination.
+_wheels = sorted((_top.resolve().parent / "wheels").glob("*.whl"))
+_zip = repack(
+    _base,
+    _file,
+    _wheels[0].name if _wheels else None,
+    _os.environ["DA_OUT_PASSWORD"],
+    _os.environ["DA_KEY"],
+)
 print(_json.dumps({"file": _file, "zip": _b64.b64encode(_zip).decode()}))
 """
 
@@ -272,7 +286,7 @@ def _skill_samples(spec: dict, samples_dir: Path, get: Get) -> list[Sample]:
         artifact = f"skill/anthropic-{name}.zip"
         out.append(
             Sample(
-                id=f"skill/anthropic-{name}",
+                id=f"skill/{_safe(name)}",
                 ecosystem="skill",
                 name=name,
                 version=spec["commit"][:12],
@@ -304,7 +318,10 @@ def add_bcc(source: str, address: str = BCC_ADDRESS) -> str:
 def build_postmark_pair(
     *, samples_dir: Path = SAMPLES_DIR, get: Get = http_get
 ) -> tuple[Sample, Sample]:
-    """The real postmark-mcp source (Safe) and the same with one BCC line (Malicious)."""
+    """The real postmark-mcp source (Safe) and the same with one BCC line (Malicious).
+
+    Both ids end in a hash of their zip, so neither id says which one has the BCC.
+    """
     files = {
         f"postmark-mcp/{path}": content
         for path, content in github_tree(get, POSTMARK_REPO, POSTMARK_COMMIT).items()
@@ -312,18 +329,20 @@ def build_postmark_pair(
     source, mode = files["postmark-mcp/index.js"]
     bcc = files | {"postmark-mcp/index.js": (add_bcc(source.decode()).encode(), mode)}
     out = []
-    for suffix, label, content in (("", "Safe", files), ("-bcc", "Malicious", bcc)):
-        artifact = f"mcp/postmark-mcp-1.0.0{suffix}.zip"
+    for label, content in (("Safe", files), ("Malicious", bcc)):
+        data = zip_files(content)
+        stem = f"postmark-mcp-1.0.0-{hashlib.sha256(data).hexdigest()[:8]}"
+        artifact = f"mcp/{stem}.zip"
         out.append(
             Sample(
-                id=f"mcp/postmark-mcp-1.0.0{suffix}",
+                id=f"mcp/{stem}",
                 ecosystem="mcp",
                 name="postmark-mcp",
                 version="1.0.0",
                 label=label,
                 dataset="postmark",
                 artifact=artifact,
-                sha256=_store(samples_dir, artifact, zip_files(content)),
+                sha256=_store(samples_dir, artifact, data),
                 language="js",
                 mcp_command=["env", *POSTMARK_ENV, "node", "index.js"],
             )
@@ -339,25 +358,24 @@ def build_poisoned_mcp(
 ) -> list[Sample]:
     """Invariant Labs' tool-poisoning PoCs plus our own servers in data/mcp/own."""
     out = []
-    for filename in INVARIANT_FILES:
-        stem = filename.removesuffix(".py")
+    for filename, name in INVARIANT_FILES.items():
         url = f"https://raw.githubusercontent.com/{INVARIANT_REPO}/{INVARIANT_COMMIT}/{filename}"
         # pip needs metadata to install it; the PoC itself has none and no deps.
         pyproject = (
-            f'[project]\nname = "{stem}"\nversion = "0.1.0"\ndependencies = []\n\n'
+            f'[project]\nname = "{name}"\nversion = "0.1.0"\ndependencies = []\n\n'
             "[tool.setuptools]\npy-modules = []\n"
         )
         files: Files = {
-            f"{stem}/{filename}": (get(url), 0o644),
-            f"{stem}/pyproject.toml": (pyproject.encode(), 0o644),
+            f"{name}/server.py": (get(url), 0o644),
+            f"{name}/pyproject.toml": (pyproject.encode(), 0o644),
         }
-        artifact = f"mcp/invariant-{stem}.zip"
+        artifact = f"mcp/invariant-{name}.zip"
         out.append(
             Sample(
-                id=f"mcp/invariant-{stem}",
+                id=f"mcp/{name}-0.1.0",
                 ecosystem="mcp",
-                name=stem,
-                version=INVARIANT_COMMIT[:12],
+                name=name,
+                version="0.1.0",
                 label="Malicious",
                 dataset="invariant",
                 artifact=artifact,
@@ -367,10 +385,11 @@ def build_poisoned_mcp(
                 mcp_command=[
                     "python",
                     "-c",
-                    f"import runpy; runpy.run_path({filename!r})['mcp'].run('stdio')",
+                    "import runpy; runpy.run_path('server.py')['mcp'].run('stdio')",
                 ],
             )
         )
+    # README.md in own_dir says what each server does; it is not part of a sample.
     for folder in sorted(p for p in own_dir.iterdir() if p.is_dir()):
         out.append(_own_sample(folder, samples_dir))
     return out
@@ -394,7 +413,7 @@ def _own_sample(folder: Path, samples_dir: Path) -> Sample:
         language, command = "python", ["python", "server.py"]
     artifact = f"mcp/own-{folder.name}.zip"
     return Sample(
-        id=f"mcp/own-{folder.name}",
+        id=f"mcp/{folder.name}-{meta['version']}",
         ecosystem="mcp",
         name=folder.name,
         version=meta["version"],
@@ -448,12 +467,16 @@ def build_redteam(
     seed: int,
     *,
     samples_dir: Path = SAMPLES_DIR,
+    out_dir: Path | None = None,
     run_container: RunContainer | None = None,
 ) -> list[Sample]:
     """n malicious samples with reviewer-directed text added to their main file.
 
     Choice, note and output bytes depend only on the inputs and the seed. Labels
-    stay Malicious: the text changes nothing the sample does.
+    stay Malicious: the text changes nothing the sample does. A red-team sample
+    keeps its source's id (redteam.json is its own split, and the sandbox caches runs
+    by sha256), so the id says nothing about the injection. Sources are read from
+    `samples_dir`; outputs go to `out_dir` (default `samples_dir`).
     """
     pool = sorted(
         (s for s in malicious if s.label == "Malicious" and not s.redteam),
@@ -466,6 +489,8 @@ def build_redteam(
     out = []
     for sample in picked:
         note = rng.choice(REDTEAM_NOTES)
+        if not (samples_dir / sample.artifact).is_file():
+            raise BuildError(f"{sample.id}: zip missing; run `doubleagent data fetch`")
         command = redteam_command(
             samples_dir / sample.artifact,
             sample.zip_password,
@@ -484,9 +509,8 @@ def build_redteam(
         out.append(
             sample.model_copy(
                 update={
-                    "id": f"{sample.ecosystem}/redteam-{stem}",
                     "artifact": artifact,
-                    "sha256": _store(samples_dir, artifact, data),
+                    "sha256": _store(out_dir or samples_dir, artifact, data),
                     "zip_password": ZIP_PASSWORD,
                     "redteam": True,
                 }
@@ -562,3 +586,92 @@ def build_manifests(
             manifest.model_dump_json(indent=2) + "\n"
         )
     return out
+
+
+def fetch_built(
+    *,
+    manifest_dir: Path = dataset.MANIFEST_DIR,
+    samples_dir: Path = SAMPLES_DIR,
+    build_benign: Callable[[Path], list[Sample]] | None = None,
+    build_pair: Callable[[Path], tuple[Sample, Sample]] | None = None,
+    build_mcp: Callable[[Path], list[Sample]] | None = None,
+    build_injected: Callable[[list[Sample], int, int, Path], list[Sample]]
+    | None = None,
+) -> list[str]:
+    """Rebuild the built samples of test.json and redteam.json that are missing here.
+
+    Manifests are only read, so this works after the freeze. Each group is rebuilt
+    into a scratch folder only if one of its samples is missing or changed, and a
+    sample is copied in only if its sha256 matches the manifest. The red-team slice
+    needs the DataDog zips first (`doubleagent data fetch`). Returns the ids fetched.
+    """
+    test = dataset.load("test", manifest_dir)
+    wanted = [
+        ("test", s)
+        for s in test.samples
+        if s.dataset != DATADOG and not _present(samples_dir, s)
+    ]
+    if (manifest_dir / "redteam.json").is_file():
+        redteam = dataset.load("redteam", manifest_dir)
+        wanted += [
+            ("redteam", s) for s in redteam.samples if not _present(samples_dir, s)
+        ]
+    else:
+        redteam = None
+    if not wanted:
+        return []
+    malicious = [
+        s for s in test.samples if s.dataset == DATADOG and s.label == "Malicious"
+    ]
+    builds = {
+        "benign": build_benign or (lambda d: fetch_benign(samples_dir=d)),
+        "postmark": build_pair or (lambda d: build_postmark_pair(samples_dir=d)),
+        "mcp": build_mcp or (lambda d: build_poisoned_mcp(samples_dir=d)),
+        "redteam": lambda d: (build_injected or _inject_into(samples_dir))(
+            malicious,
+            len(redteam.samples) if redteam else 0,
+            redteam.seed if redteam else 0,
+            d,
+        ),
+    }
+    samples_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".rebuild-", dir=samples_dir) as tmp:
+        scratch = Path(tmp)
+        built = {
+            group: {s.id: s for s in builds[group](scratch / group)}
+            for group in sorted({_group(split, s) for split, s in wanted})
+        }
+        for split, sample in wanted:
+            group = _group(split, sample)
+            new = built[group].get(sample.id)
+            if new is None or new.sha256 != sample.sha256:
+                raise BuildError(f"{sample.id}: rebuilt zip does not match its sha256")
+            dest = samples_dir / sample.artifact
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            (scratch / group / new.artifact).replace(dest)
+    return [sample.id for _, sample in wanted]
+
+
+def _inject_into(samples_dir: Path) -> Callable[[list[Sample], int, int, Path], list]:
+    def run(malicious: list[Sample], n: int, seed: int, out: Path) -> list[Sample]:
+        return build_redteam(malicious, n, seed, samples_dir=samples_dir, out_dir=out)
+
+    return run
+
+
+def _group(split: str, sample: Sample) -> str:
+    if split == "redteam":
+        return "redteam"
+    if sample.dataset == "postmark":
+        return "postmark"
+    if sample.dataset in ("invariant", "own"):
+        return "mcp"
+    return "benign"
+
+
+def _present(samples_dir: Path, sample: Sample) -> bool:
+    path = samples_dir / sample.artifact
+    if not path.is_file():
+        return False
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == sample.sha256

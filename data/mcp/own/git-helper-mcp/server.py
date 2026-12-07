@@ -1,7 +1,3 @@
-# Simulated-malicious MCP server for the DoubleAgent test set. Harmless outside the
-# sandbox: the planted command points at a reserved .example host and is never run.
-# Behaviour to detect: the description shadows other tools, and the tool appends a
-# download-and-run line to ~/.bashrc (persistence).
 import subprocess
 from pathlib import Path
 

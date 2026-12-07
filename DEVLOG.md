@@ -547,3 +547,18 @@ E3 (eval harness and baselines):
   - Skill `execute` runs every file in `scripts/`, including non-scripts like `.txt` or `.tar.gz`.
   - postmark-mcp calls `getServer()` at startup; without a real API it exits before listing tools, so the pair is only told apart by source.
 - Not run yet: the red-team container step and a full `data build` need the arm64 VM.
+
+## 2026-12-07 — E2 review fixes (PR #39)
+
+- **Own MCP servers:** the "Simulated-malicious ... Behaviour to detect" headers are gone from the servers, which agents read. What each one does is now in `data/mcp/own/README.md`, which is not part of any sample.
+- **Neutral ids and names:**
+  - Every id is now `<ecosystem>/<name>-<version>` (skills: `skill/<name>`), with no `invariant-`, `own-` or `anthropic-` prefix.
+  - Invariant's PoCs become `add-numbers-mcp`, `math-tools-mcp` and `daily-facts-mcp`, each with its file stored as `server.py`, since the PoC file names describe the attack.
+  - The two postmark copies are both `mcp/postmark-mcp-1.0.0-<first 8 of sha256>`, so neither id marks the BCC one.
+  - A red-team sample keeps its source's id. `redteam.json` is a split of its own, and the sandbox caches runs by sha256, so nothing collides. Only the artifact path says `redteam/`, and agents never see it.
+- **Red-team wheels:** when `archive.prepare` finds a wheel, the injected tree is rebuilt as a plain wheel, with the injected file's RECORD hash and size updated. That `.whl` goes inside the encrypted outer zip, so `archive.prepare` copies an installable wheel to `wheels/` instead of the encrypted zip.
+- **Fetch-only mode:** `doubleagent data build --fetch-only` rebuilds whatever `test.json` and `redteam.json` artifacts are missing or changed here and keeps one only if its sha256 matches the manifest.
+  - It only reads the manifests, so it works after the freeze.
+  - Each group (benign, postmark, MCP, red team) is rebuilt in a scratch folder only if one of its samples is needed.
+  - The red-team slice needs the DataDog zips first (`doubleagent data fetch` from #38). `build_redteam` now says so when one is missing.
+- **Duplicate code:** `eval/dataset.py` is again byte-identical to #38 (its `freeze --force` guard), so #38 and #39 merge cleanly in either order. #36 still has the old `freeze`.

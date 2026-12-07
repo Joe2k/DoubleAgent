@@ -6,12 +6,17 @@ sends its source to the container; tests call `inject_tree()` on harmless folder
 
 The result is re-zipped with traditional PKWARE encryption ("ZipCrypto", the scheme
 the DataDog zips use), so the injected malware is never stored unencrypted on the
-host. Output bytes depend only on the input tree, the note and `key`.
+host. A wheel is rebuilt as a plain wheel inside that zip, since pip cannot install
+an encrypted one. Output bytes depend only on the input tree, the note and `key`.
 """
 
+import base64
+import csv
 import hashlib
+import io
 import json
 import struct
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -97,6 +102,49 @@ def inject_tree(top: Path, ecosystem: str, note: str) -> str:
     target = main_file(package_root(top, ecosystem), ecosystem)
     target.write_text(add_note(target.read_text(errors="replace"), target.suffix, note))
     return target.relative_to(top).as_posix()
+
+
+def update_record(root: Path, changed: str) -> None:
+    """Give `changed` its new hash and size in the wheel's RECORD under `root`."""
+    records = sorted(root.glob("*.dist-info/RECORD"))
+    if len(records) != 1:
+        return
+    data = (root / changed).read_bytes()
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    for row in csv.reader(io.StringIO(records[0].read_text())):
+        if row and row[0] == changed:
+            row = [changed, f"sha256={digest.decode()}", str(len(data))]
+        writer.writerow(row)
+    records[0].write_text(out.getvalue())
+
+
+def plain_zip(top: Path) -> bytes:
+    """Zip every regular file under `top` unencrypted (sorted, fixed times)."""
+    buffer = io.BytesIO()
+    files = sorted(p for p in top.rglob("*") if p.is_file() and not p.is_symlink())
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in files:
+            info = zipfile.ZipInfo(path.relative_to(top).as_posix(), ZIP_TIME)
+            mode = 0o755 if path.stat().st_mode & 0o100 else 0o644
+            info.external_attr = (0o100000 | mode) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, path.read_bytes())
+    return buffer.getvalue()
+
+
+def repack(
+    base: Path, changed: str, wheel_name: str | None, password: str, key: str
+) -> bytes:
+    """The encrypted output zip. A wheel goes in as one plain, installable `.whl`."""
+    if wheel_name is None:
+        return encrypted_zip(base, password, key)
+    update_record(base, changed)
+    out = base.parent / f"{base.name}-wheel"
+    out.mkdir()
+    (out / wheel_name).write_bytes(plain_zip(base))
+    return encrypted_zip(out, password, key)
 
 
 # ------------------------------------------------------------------ ZipCrypto

@@ -504,3 +504,11 @@ E3 (eval harness and baselines):
   - Inspection results are cached by sha256 in `data/samples/.inspect/`.
 - **Duplicate code:** `eval/dataset.py` and `tests/eval/test_dataset.py` are byte-identical to the E3 branch (#36), so the two PRs merge cleanly in either order.
 - **Not run yet:** container inspection and a full `data select` need the arm64 VM (target image and rootless podman). The `podman`-marked `test_inspect_in_container` covers inspection there.
+
+## 2026-12-07 — E1 review fixes (PR #38)
+
+- **Container test:** `test_inspect_in_container` now has the same arm64-Linux skip guard as the sandbox tests, so `pytest -m podman` on another machine skips it.
+- **Neutral ids:** a DataDog id is now `<ecosystem>/<name>-<version>`, or `<ecosystem>/<name>` with no version, which is what a benign sample's id looks like. The old id was the file stem, whose date prefix and `-v<version>` gave the label away. The artifact keeps DataDog's file name, which agents never see. `run_selection` refuses to write two samples with the same id.
+- **Pinned source:** `selection.jsonl` now records the dataset `commit`, each candidate's `source` path, `artifact` and `sha256`. Zips are read at that commit, not at `HEAD`. `doubleagent data fetch --split test` gets every missing or changed DataDog zip of a split from the recorded commit (fetching the commit into the blobless clone if needed) and checks it against the manifest's sha256. Samples from other datasets are skipped.
+- **Freeze:** `data freeze` refuses to replace a split's frozen digest with a different one unless `--force` is given. Freezing the same digest again is fine.
+- **Duplicate code:** the `freeze --force` change makes `eval/dataset.py` differ from #36 and #39. Whichever PR merges second takes this version.

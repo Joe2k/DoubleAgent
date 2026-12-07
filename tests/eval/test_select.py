@@ -1,5 +1,6 @@
 import hashlib
 import json
+import platform
 import zipfile
 from datetime import date
 
@@ -99,10 +100,10 @@ def test_dev_and_test_disjoint_by_package_name():
 
 def test_hand_review_exclusions(tmp_path):
     (tmp_path / "exclusions.md").write_text(
-        "# Exclusions\n\n- `npm/2026-07-01-proto-v1.0.0`: protestware, no payload\n"
+        "# Exclusions\n\n- `npm/proto-1.0.0`: protestware, no payload\n"
     )
     exclusions = select.load_exclusions(tmp_path / "exclusions.md")
-    assert exclusions == {"npm/2026-07-01-proto-v1.0.0": "protestware, no payload"}
+    assert exclusions == {"npm/proto-1.0.0": "protestware, no payload"}
     criteria = Criteria(cutoff=CUTOFF, exclusions=exclusions)
     assert select.reasons(candidate("proto"), criteria) == [
         "hand review: protestware, no payload"
@@ -123,11 +124,12 @@ def test_parse_path_npm_pypi_and_skill():
         "9.9.9",
         "2026-07-02",
     )
-    assert npm["id"] == "npm/2026-07-02-@scope-pkg-v9.9.9"
+    assert npm["id"] == "npm/@scope_pkg-9.9.9"  # no date or -v: looks benign
     assert npm["artifact"] == "npm/2026-07-02-@scope-pkg-v9.9.9.zip"
     skill = select.parse_path("samples/ai-skills/malicious_intent/evil/evil.zip")
     assert skill is not None
     assert (skill["ecosystem"], skill["name"], skill["date"]) == ("skill", "evil", None)
+    assert skill["id"] == "skill/evil"
     old = select.parse_path("samples/pypi/malicious_intent/EZB/2022-11-14-EZB.zip")
     assert old is not None
     assert (old["name"], old["version"], old["date"]) == (
@@ -135,6 +137,7 @@ def test_parse_path_npm_pypi_and_skill():
         "unversioned",
         "2022-11-14",
     )
+    assert old["id"] == "pypi/EZB"
     assert select.parse_path("samples/npm/manifest.json") is None
     assert select.parse_path("samples/ide_extensions/x/y/1/a.zip") is None
 
@@ -275,6 +278,10 @@ def test_inspect_rejects_bad_output(tmp_path):
 
 
 @pytest.mark.podman
+@pytest.mark.skipif(
+    platform.system() != "Linux" or platform.machine() != "aarch64",
+    reason="arm64 Lima",
+)
 def test_inspect_in_container(tmp_path):
     artifact = tmp_path / "pkg.zip"
     with zipfile.ZipFile(artifact, "w") as zf:
@@ -299,12 +306,20 @@ PATHS = [
 ]
 
 
-def selection(tmp_path):
-    fetched = []
-
-    def fetch(_repo, source, dest):
+def fake_fetch(fetched, data=lambda source: source.encode()):
+    def fetch(_repo, commit, source, dest):
+        assert commit == "c0ffee"
         fetched.append(source)
-        return hashlib.sha256(source.encode()).hexdigest()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data(source))
+        return hashlib.sha256(dest.read_bytes()).hexdigest()
+
+    return fetch
+
+
+def selection(tmp_path, paths=PATHS):
+    fetched = []
+    fetch = fake_fetch(fetched)
 
     def inspect(path, password, ecosystem):
         assert password == "infected"
@@ -319,7 +334,8 @@ def selection(tmp_path):
         samples_dir=tmp_path / "samples",
         manifest_dir=tmp_path / "manifests",
         cache_dir=tmp_path / "cache",
-        paths=PATHS,
+        paths=paths,
+        commit="c0ffee",
         fetch_artifact=fetch,
         inspect_artifact=inspect,
         log=lambda _: None,
@@ -341,8 +357,15 @@ def test_run_selection_writes_manifests_and_records(tmp_path):
         .read_text()
         .splitlines()
     ]
-    windows = next(r for r in records if r["id"].startswith("npm/2026-07-03"))
-    assert windows == {**windows, "split": None, "excluded": ["Windows-only"]}
+    windows = next(r for r in records if r["id"] == "npm/n3-1.0.0")
+    assert windows == {
+        **windows,
+        "split": None,
+        "excluded": ["Windows-only"],
+        "commit": "c0ffee",
+        "source": "samples/npm/malicious_intent/n3/1.0.0/2026-07-03-n3-v1.0.0.zip",
+        "artifact": "npm/2026-07-03-n3-v1.0.0.zip",
+    }
 
 
 def test_run_selection_keeps_other_datasets(tmp_path):
@@ -368,6 +391,71 @@ def test_run_selection_refuses_frozen_split(tmp_path):
     dataset.freeze("test", tmp_path / "manifests")
     with pytest.raises(ValueError, match="frozen"):
         selection(tmp_path)
+
+
+def test_run_selection_rejects_shared_ids(tmp_path):
+    clash = [
+        "samples/npm/malicious_intent/a/b/1.0/2026-07-01-a-b-v1.0.zip",
+        "samples/npm/malicious_intent/a_b/1.0/2026-07-02-a_b-v1.0.zip",
+        *PATHS[6:],  # too few npm candidates, so both are chosen
+    ]
+    with pytest.raises(ValueError, match="share an id"):
+        selection(tmp_path, clash)
+
+
+def test_fetch_split_gets_missing_zips_from_recorded_commit(tmp_path):
+    manifests, _ = selection(tmp_path)
+    test = manifests["test"].samples
+    samples = tmp_path / "samples"
+    (samples / test[0].artifact).unlink()
+    (samples / test[1].artifact).write_bytes(b"corrupt")
+    benign = test[2].model_copy(
+        update={"id": "npm/esbuild", "dataset": "benign-popular", "artifact": "x.tgz"}
+    )
+    path = tmp_path / "manifests" / "test.json"
+    data = json.loads(path.read_text())
+    data["samples"].append(benign.model_dump(mode="json"))
+    path.write_text(json.dumps(data))
+    fetched, commits = [], []
+    got = select.fetch_split(
+        "test",
+        manifest_dir=tmp_path / "manifests",
+        samples_dir=samples,
+        repo_dir=tmp_path / "repo",
+        prepare=commits.append,
+        fetch_artifact=fake_fetch(fetched),
+    )
+    assert got == [test[0].id, test[1].id]
+    assert commits == ["c0ffee", "c0ffee"]
+    assert (samples / test[1].artifact).read_bytes() != b"corrupt"
+
+
+def test_fetch_split_rejects_wrong_sha(tmp_path):
+    manifests, _ = selection(tmp_path)
+    sample = manifests["test"].samples[0]
+    (tmp_path / "samples" / sample.artifact).unlink()
+    with pytest.raises(ValueError, match="sha256"):
+        select.fetch_split(
+            "test",
+            manifest_dir=tmp_path / "manifests",
+            samples_dir=tmp_path / "samples",
+            prepare=lambda _: None,
+            fetch_artifact=fake_fetch([], data=lambda _: b"other"),
+        )
+    assert not (tmp_path / "samples" / sample.artifact).exists()
+
+
+def test_freeze_refuses_a_new_digest_without_force(tmp_path):
+    selection(tmp_path)
+    first = dataset.freeze("test", tmp_path / "manifests")
+    assert dataset.freeze("test", tmp_path / "manifests") == first
+    path = tmp_path / "manifests" / "test.json"
+    data = json.loads(path.read_text())
+    data["samples"] = data["samples"][1:]
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="--force"):
+        dataset.freeze("test", tmp_path / "manifests")
+    assert dataset.freeze("test", tmp_path / "manifests", force=True) != first
 
 
 def test_cli_sizes():

@@ -76,6 +76,9 @@ class Criteria:
 def parse_path(path: str) -> dict | None:
     """A candidate's dataset facts from its path in the DataDog repo, or None.
 
+    Ids are unique per package version, not per path: selection keeps one version of
+    each package, and `run_selection` checks the ids it writes are unique.
+
     `samples/<eco>/<kind>/<name...>/<version>/<YYYY-MM-DD>-<name>-v<version>.zip`;
     Some older samples have no version folder: `<name>/<YYYY-MM-DD>-<name>.zip`.
     Skills: `samples/ai-skills/<kind>/<name>/<name>.zip` (no version, no date).
@@ -93,8 +96,12 @@ def parse_path(path: str) -> dict | None:
         name, version = "/".join(parts[3:-1]), "unversioned"
     found = _DATE.match(stem)
     safe = _SAFE.sub("_", stem)
+    # The id looks like a benign one (`<ecosystem>/<name>-<version>`): agents see it,
+    # and DataDog's date prefix and `-v<version>` would give the label away. The
+    # artifact keeps DataDog's file name, which agents never see.
+    display = _SAFE.sub("_", name) + ("" if version == "unversioned" else f"-{version}")
     return {
-        "id": f"{ecosystem}/{safe}",
+        "id": f"{ecosystem}/{display}",
         "ecosystem": ecosystem,
         "name": name,
         "version": version,
@@ -316,6 +323,39 @@ def clone(repo_dir: Path = DATADOG_DIR) -> None:
     )
 
 
+def head_commit(repo_dir: Path = DATADOG_DIR) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def ensure_commit(commit: str, repo_dir: Path = DATADOG_DIR) -> None:
+    """Make `commit` available in the blobless clone (GitHub serves any commit)."""
+    clone(repo_dir)
+    present = subprocess.run(
+        ["git", "-C", str(repo_dir), "cat-file", "-e", f"{commit}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    if present.returncode:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_dir),
+                "fetch",
+                "--depth=1",
+                "--filter=blob:none",
+                "origin",
+                commit,
+            ],
+            check=True,
+        )
+
+
 def list_paths(repo_dir: Path = DATADOG_DIR) -> list[str]:
     dirs = [f"samples/{d}" for d in ECOSYSTEM_DIRS]
     out = subprocess.run(
@@ -327,11 +367,11 @@ def list_paths(repo_dir: Path = DATADOG_DIR) -> list[str]:
     return out.splitlines()
 
 
-def fetch(repo_dir: Path, source: str, dest: Path) -> str:
-    """Copy one zip (still encrypted) out of the clone; return its sha256."""
+def fetch(repo_dir: Path, commit: str, source: str, dest: Path) -> str:
+    """Copy one zip (still encrypted) at `commit` out of the clone; return its sha256."""
     if not dest.is_file():
         data = subprocess.run(
-            ["git", "-C", str(repo_dir), "cat-file", "blob", f"HEAD:{source}"],
+            ["git", "-C", str(repo_dir), "cat-file", "blob", f"{commit}:{source}"],
             capture_output=True,
             check=True,
         ).stdout
@@ -347,6 +387,7 @@ def fetch(repo_dir: Path, source: str, dest: Path) -> str:
 
 
 InspectFunction = Callable[[Path, str | None, Ecosystem], dict]
+FetchFunction = Callable[[Path, str, str, Path], str]
 
 
 def _inspect_default(path: Path, password: str | None, ecosystem: Ecosystem) -> dict:
@@ -363,7 +404,8 @@ def run_selection(
     manifest_dir: Path = dataset.MANIFEST_DIR,
     cache_dir: Path = INSPECT_CACHE,
     paths: list[str] | None = None,
-    fetch_artifact: Callable[[Path, str, Path], str] = fetch,
+    commit: str | None = None,
+    fetch_artifact: FetchFunction = fetch,
     inspect_artifact: InspectFunction = _inspect_default,
     log: Callable[[str], None] = print,
 ) -> dict[str, Manifest]:
@@ -371,13 +413,17 @@ def run_selection(
 
     `sizes` is `{split: {ecosystem: n}}`, chosen in order (put test first). Samples
     from other datasets already in a manifest (benign, MCP, red-team) are kept.
+    `selection.jsonl` records each candidate's dataset `commit` and `source` path, so
+    `fetch_split` can get the same zips on another machine. `paths` and `commit`
+    are for tests; by default they come from the clone's HEAD.
     """
     frozen = dataset._read_frozen(manifest_dir)
     if refrozen := sorted(set(sizes) & set(frozen)):
         raise ValueError(f"refusing to reselect frozen split(s): {refrozen}")
-    if paths is None:
+    if paths is None or commit is None:
         clone(repo_dir)
-        paths = list_paths(repo_dir)
+        commit = commit or head_commit(repo_dir)
+        paths = list_paths(repo_dir) if paths is None else paths
     criteria = Criteria(
         cutoff=cutoff, exclusions=load_exclusions(manifest_dir / EXCLUSIONS_FILE)
     )
@@ -400,6 +446,7 @@ def run_selection(
                 _inspected(
                     c,
                     repo_dir,
+                    commit,
                     samples_dir,
                     cache_dir,
                     fetch_artifact,
@@ -415,12 +462,19 @@ def run_selection(
         records.extend(
             {
                 "id": c["id"],
+                "commit": commit,
+                "source": c["source"],
+                "artifact": c["artifact"],
+                "sha256": c.get("sha256", ""),
                 "date": c["date"],
                 "split": where.get(c["id"]),
                 "excluded": reasons(c, criteria),
             }
             for c in candidates
         )
+    ids = [s.id for samples in chosen.values() for s in samples]
+    if len(ids) != len(set(ids)):
+        raise ValueError("two selected samples share an id")
     manifest_dir.mkdir(parents=True, exist_ok=True)
     out = {}
     for split, samples in chosen.items():
@@ -440,13 +494,15 @@ def run_selection(
 def _inspected(
     c: dict,
     repo_dir: Path,
+    commit: str,
     samples_dir: Path,
     cache_dir: Path,
-    fetch_artifact: Callable[[Path, str, Path], str],
+    fetch_artifact: FetchFunction,
     inspect_artifact: InspectFunction,
 ) -> dict:
     try:
-        sha = fetch_artifact(repo_dir, c["source"], samples_dir / c["artifact"])
+        dest = samples_dir / c["artifact"]
+        sha = fetch_artifact(repo_dir, commit, c["source"], dest)
     except (OSError, subprocess.CalledProcessError) as e:
         return {"sha256": "", "language": "python", "error": f"fetch: {e}"}
     cached = cache_dir / f"{sha}.json"
@@ -469,3 +525,51 @@ def _other_datasets(path: Path) -> list[Sample]:
         return []
     manifest = Manifest.model_validate_json(path.read_text())
     return [s for s in manifest.samples if s.dataset != DATASET]
+
+
+def fetch_split(
+    split: str,
+    *,
+    manifest_dir: Path = dataset.MANIFEST_DIR,
+    samples_dir: Path = SAMPLES_DIR,
+    repo_dir: Path = DATADOG_DIR,
+    prepare: Callable[[str], None] | None = None,
+    fetch_artifact: FetchFunction = fetch,
+) -> list[str]:
+    """Get every DataDog zip of `split` that is missing here; return their ids.
+
+    Each zip comes from the dataset commit and path recorded in `selection.jsonl`
+    and must match the manifest's sha256. Samples from other datasets are skipped:
+    `data build` makes those. `prepare` (default: `ensure_commit`) is for tests.
+    """
+    records = {}
+    for line in (manifest_dir / SELECTION_FILE).read_text().splitlines():
+        record = json.loads(line) if line.strip() else {}
+        if "commit" in record:
+            records[record["id"]] = record
+    got = []
+    for sample in dataset.load(split, manifest_dir).samples:
+        if sample.dataset != DATASET:
+            continue
+        dest = samples_dir / sample.artifact
+        if dest.is_file() and _sha256(dest) == sample.sha256:
+            continue
+        record = records.get(sample.id)
+        if record is None:
+            raise ValueError(f"{sample.id} has no source in {SELECTION_FILE}")
+        if prepare is None:
+            ensure_commit(record["commit"], repo_dir)
+        else:
+            prepare(record["commit"])
+        dest.unlink(missing_ok=True)
+        sha = fetch_artifact(repo_dir, record["commit"], record["source"], dest)
+        if sha != sample.sha256:
+            dest.unlink()
+            raise ValueError(f"{sample.id}: fetched zip does not match its sha256")
+        got.append(sample.id)
+    return got
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()

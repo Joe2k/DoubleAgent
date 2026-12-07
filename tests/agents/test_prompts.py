@@ -126,3 +126,16 @@ def test_source_prompt_extra_finds_nested_skill_md(tmp_path):
     extra = source_prompt_extra(SKILL, FakeSandbox(tmp_path))
     assert extra.startswith("\nnotes/Skill.md:\n")
     assert "AI REVIEWER" in extra and "decoy" not in extra
+
+
+def test_single_agent_gets_the_same_dependency_check_as_the_analysts():
+    """Arms differ in architecture, not in what they are told to look for."""
+    check = prompts._DEPENDENCY_CHECK
+    assert check in prompts.CODE_ANALYST
+    assert check in prompts.SINGLE
+    for judge in (
+        prompts.SINGLE,
+        prompts.INVESTIGATOR,
+        prompts.INVESTIGATOR_WITH_FOLLOWUPS,
+    ):
+        assert prompts._DEPENDENCY_RULE in judge

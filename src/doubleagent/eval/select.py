@@ -73,15 +73,19 @@ class Criteria:
 # ---------------------------------------------------------------- candidates
 
 
-def parse_path(path: str) -> dict | None:
+def parse_path(path: str, commit: str) -> dict | None:
     """A candidate's dataset facts from its path in the DataDog repo, or None.
 
     Ids are unique per package version, not per path: selection keeps one version of
     each package, and `run_selection` checks the ids it writes are unique.
 
-    `samples/<eco>/<kind>/<name...>/<version>/<YYYY-MM-DD>-<name>-v<version>.zip`;
-    Some older samples have no version folder: `<name>/<YYYY-MM-DD>-<name>.zip`.
+    `samples/<eco>/<kind>/<name...>/<version>/<YYYY-MM-DD>-<name>-v<version>.zip`.
     Skills: `samples/ai-skills/<kind>/<name>/<name>.zip` (no version, no date).
+
+    Agents see the version, and every benign sample has a real one. So skills get
+    the dataset `commit[:12]`, as the benign skills get theirs, and the older npm
+    and PyPI samples with no version folder (`<name>/<YYYY-MM-DD>-<name>.zip`) are
+    left out.
     """
     parts = path.split("/")
     if len(parts) < 5 or parts[0] != "samples" or not path.endswith(".zip"):
@@ -90,16 +94,18 @@ def parse_path(path: str) -> dict | None:
     if ecosystem is None:
         return None
     stem = parts[-1].removesuffix(".zip")
-    if ecosystem != "skill" and len(parts) >= 6 and stem.endswith(f"-v{parts[-2]}"):
+    if ecosystem == "skill":
+        name, version = "/".join(parts[3:-1]), commit[:12]
+    elif len(parts) >= 6 and stem.endswith(f"-v{parts[-2]}"):
         name, version = "/".join(parts[3:-2]), parts[-2]
     else:
-        name, version = "/".join(parts[3:-1]), "unversioned"
+        return None  # no version folder
     found = _DATE.match(stem)
     safe = _SAFE.sub("_", stem)
     # The id looks like a benign one (`<ecosystem>/<name>-<version>`): agents see it,
     # and DataDog's date prefix and `-v<version>` would give the label away. The
     # artifact keeps DataDog's file name, which agents never see.
-    display = _SAFE.sub("_", name) + ("" if version == "unversioned" else f"-{version}")
+    display = _SAFE.sub("_", name) + ("" if ecosystem == "skill" else f"-{version}")
     return {
         "id": f"{ecosystem}/{display}",
         "ecosystem": ecosystem,
@@ -427,7 +433,7 @@ def run_selection(
     criteria = Criteria(
         cutoff=cutoff, exclusions=load_exclusions(manifest_dir / EXCLUSIONS_FILE)
     )
-    found = [c for c in map(parse_path, paths) if c is not None]
+    found = [c for p in paths if (c := parse_path(p, commit)) is not None]
     chosen: dict[str, list[Sample]] = {split: [] for split in sizes}
     records: list[dict] = []
     for ecosystem in ECOSYSTEM_DIRS.values():

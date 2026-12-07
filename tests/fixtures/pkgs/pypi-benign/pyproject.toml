@@ -1,0 +1,10 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "da-python-fixture"
+version = "1.0.0"
+[project.scripts]
+da-python-fixture = "fixture:main"
+[tool.setuptools]
+py-modules = ["fixture"]

@@ -19,6 +19,271 @@ Naming pass (binding rulings): MCP tools are `run_sample`, `search_trace`, `list
 `BehaviorReport.trace_lines`, `Finding.ref_kind`, `Attempt.followup_runs`, `Attempt.llm_log_file`; arm labels
 `pipeline`, `specialists`, `followups`, `single_agent`, `rules_only`, `guarddog`. Glossary added to `CLAUDE.md`.
 
+## 2026-11-29
+
+Milestone 1, branch `sandbox/observed-run`. Before edits, `./check.sh` passed
+with 11 tests on macOS (uv initially selected Python 3.15.2). Final checks used
+Python 3.14.3. Ruff, formatting and ty passed on both platforms. Pytest passed
+12 tests on macOS and skipped the Podman test. In the arm64 Lima VM all 13
+passed. Explicit selection with `-m podman tests/test_sandbox_observed.py`
+also ran the integration test (1 passed, 1 deselected).
+
+Reproduce from the repository root on macOS:
+
+```sh
+limactl shell podman -- podman build --arch arm64 -t localhost/doubleagent-observed src/doubleagent/sandbox/image
+limactl shell podman -- env PYTHONHASHSEED=0 UV_PROJECT_ENVIRONMENT=/home/aadesh.guest/.venvs/doubleagent uv run --python 3.14 --frozen python -m doubleagent.sandbox.observed --output-dir /home/aadesh.guest/doubleagent-runs
+```
+
+Run `4710afb8107b-66c04d01fc516365` exited 0. Line 1 of
+`/home/aadesh.guest/doubleagent-runs/4710afb8107b-66c04d01fc516365-oza88val/strace.log`
+in Lima was `write(3</tmp/doubleagent-observed.txt>, "observed\n", 9) = 9`.
+The adjacent report lists that path in `files_written`. Rootless Podman's
+default seccomp profile allowed tracing the child with all capabilities dropped.
+No matching container remained after the observed run. Failure and timeout
+cleanup use the same finally block and were not exercised. This runner traces
+only write syscalls from the fixed silent fixture and its raw log includes stderr.
+
+Pre-PR review on `sandbox/s1-image`: the Podman integration test now checks
+rootless mode before building the image. The runner also checks before direct
+execution. The updated Lima `./check.sh` passed all checks and all 13 tests.
+
+## 2026-11-30 — S1, issue #4
+
+Base `48c1928`. Kept the milestone smoke image separately. Built the Fedora 41
+target and private DNS/TCP sink in arm64 Lima. Each sink context owns a separate
+internal network and log directory, so concurrent runs cannot mix traffic.
+A fixed synthetic marker was posted to the sink. Python and Node logged the
+bait environment key. The public IPv4 probe failed and ptrace remained enabled.
+Both a nonzero child exit and a 2 s timeout left no target container behind.
+
+Podman rejected uid/gid options on the home tmpfs. Using its U option fixed
+ownership. On cold start, rootless image preparation exceeded the probe timeout.
+Container creation now has its own 180 s limit; the execution deadline begins
+at start. No capability or network restrictions were relaxed.
+
+On the staged snapshot in Lima, with Python 3.14 and PYTHONHASHSEED=0:
+`uv run pytest -m podman -q` — 4 passed, 12 deselected;
+`./check.sh` — lint, format and types passed, 16 tests passed.
+
+## 2026-11-30 — S2, issue #5
+
+Base `0cbebd1` combines S1 `945caa2` and PR #20 `bc62fcc`. GitHub
+showed main at `2f2401c` and PR #20 open at that head. The production
+runner uses those live field names. The milestone smoke runner received
+the two schema-name updates on this branch.
+
+The runner isolates extraction, dependency metadata parsing and phases.
+Only validated registry pins reach the host downloader. It verifies
+published artifact digests and mounts the resulting files read-only for
+offline installation. Each run has its own sink and bounded scratch.
+Landlock separates child writes from the strace files. The cache publishes
+a completion marker and phase results atomically. The first Lima npm
+install failed because the Node environment Proxy mishandled writes.
+Forwarding writes to the original environment object fixed the install.
+
+Lima arm64, rootless Podman, Python 3.14, `PYTHONHASHSEED=0`:
+
+- S1 recheck on the S1 snapshot: `./check.sh` passed with 16 tests.
+  `uv run pytest -m podman -q tests/test_sandbox_observed.py tests/sandbox/test_isolation.py`
+  passed 4, deselected 1.
+- S2: built the target with
+  `podman build --arch=arm64 -t localhost/doubleagent-target src/doubleagent/sandbox/image`.
+  `./check.sh` passed lint, formatting, types and 52 tests.
+  `uv run pytest -m podman -q tests/sandbox tests/test_sandbox_observed.py`
+  passed 11, deselected 30. This exercised all four benign ecosystems,
+  the cache, independent sinks, a bounded hang and the evidence write boundary.
+- Registry transport and digest checking were tested with stubbed responses.
+  Staging supports exact direct pins and dependency-free registry packages,
+  including universal Python wheels. Ranges, transitive resolution and
+  live registry verification are outstanding. The fixtures use a fixed sink
+  request, benign packages and bounded probes in place of stealer or
+  fork-bomb payloads.
+
+### S2 review follow-up
+
+The cache now fingerprints the full artifact identity, execution metadata,
+and run parameters while preserving public run IDs. Conflicting metadata
+is refused so existing evidence references keep their meaning. Cache
+entries created before this change are rebuilt on the next run.
+
+A dependency staging refusal now records a failed install and a diagnostic
+in the raw stderr log. Later requested phases still run offline without
+partial staged dependencies. The runner waits for graceful sink shutdown
+before copying logs, so accepted connections finish writing their records.
+
+The three regression tests failed before the fixes. In arm64 Lima,
+`uv run pytest -q -m 'not podman' tests/sandbox/test_runner.py` passed 5
+and deselected 4. `./check.sh` passed lint, formatting, types, and 55 tests.
+
+## 2026-11-30 — S3, issue #6
+
+Base `6717654` (S2). Built reports from phase traces and the run's private
+sink logs. Search flattens traces in phase and numeric PID order, with
+one continuous one-based line sequence. Skipped overlong records retain
+their line positions. Search enforces the shared pattern, result and time
+limits. The hard rules use sink or DNS delivery and successful writes
+outside the package. A read of planted bait alone fires neither rule.
+
+The 200,000-line fixture stays below 5,000 serialized bytes, sets
+`truncated` and retains the last canary write. Routine `/tmp` writes remain
+in the raw trace and are filtered from the production write summary.
+The Lima follow-up test confirms the first run's sink hostname appears
+only in the first report.
+
+Lima arm64 with Python 3.14 and `PYTHONHASHSEED=0`: `./check.sh` passed
+lint, formatting, types and 64 tests. `uv run pytest -q
+tests/sandbox/test_report.py tests/sandbox/test_rules.py` passed 12.
+`uv run pytest -m podman -q tests/sandbox/test_run_boundaries.py` passed 2.
+The 5,000-byte fixture budget applies to reported observations. The
+shared schema preserves the original parameters in the report, so
+parameters that themselves exceed the budget can make the report larger.
+
+## 2026-11-30 — S4, issue #7
+
+Base `84e61c4` (S3). Verified against PR #20 at
+`bc62fcc09071d004501e46f86e5d6b0750f0e412` in the linked worktree.
+The PR was still open and main was still `2f2401c` at the final refresh.
+
+The real CLI accepts a sample manifest and starts a networkless reader
+on demand. The reader extracts and inspects sources inside Podman.
+`--fixtures` continues to use the shared replay backend and the same
+MCP server. The public stdio test exercises both modes, including
+binary and tab escaping, traversal and symlink rejection, reader
+cleanup, and trace search across a server restart. The test re-records
+its benign report, complete raw trace and source in a temporary replay
+fixture. The broader fixture corpus still uses the shared recordings.
+
+The host formatter initially emitted a Python 3.14-only exception
+form in the reader. The target's Python 3.12 can parse the revised
+driver. Test with the built image to exercise both interpreters.
+
+Reproduce the public demo from the repository root:
+
+```sh
+limactl shell podman -- env PYTHONHASHSEED=0 UV_PROJECT_ENVIRONMENT=/home/aadesh.guest/.venvs/da-track sh -c '
+  cd runs/track-review &&
+  podman build --arch=arm64 -t localhost/doubleagent-target src/doubleagent/sandbox/image &&
+  podman build --arch=arm64 -t localhost/doubleagent-sink src/doubleagent/sandbox/sink &&
+  uv run pytest -m podman -q -s tests/sandbox/test_reader_stdio_podman.py
+'
+```
+
+Lima arm64 with Python 3.14 and `PYTHONHASHSEED=0`: `./check.sh` passed
+lint, formatting, types and 68 tests. The focused reader and shared
+protocol tests passed 27. The final `uv run pytest -m podman -q -s
+tests/sandbox tests/test_sandbox_observed.py` passed 12, deselected 45.
+It printed the exact raw line retrieved by the MCP client:
+
+```text
+d7cecf132083-66c04d01fc516365:1026: 01:14:52.519912 write(1<pipe:[478673]>, "DA_READER_STDIO_DEMO\n", 21) = 21
+```
+
+S2 follow-up verification in the same VM: the downloader checked
+published artifact digests for npm `is-number@7.0.0` and PyPI
+`colorama==0.4.6`. In a temporary pair of benign archives, the S2 runner
+installed and imported both pinned dependencies with empty target DNS
+logs. The npm run `bb1868b12591-44136fa355b3678a` printed
+`OFFLINE_NPM_OK`. The PyPI run `d43426d72e3b-44136fa355b3678a`
+printed `OFFLINE_PYPI_OK`.
+
+### S4 review follow-up
+
+The real reader streams source lines and caps read and search responses at
+64 KiB, including the reader's JSON envelope. A truncation notice marks
+the limit. Lines returned before the notice retain their exact text and
+evidence references. Cache-backed trace and tool-list lookups verify the
+sample provenance after a server restart.
+
+Both regressions failed before the fixes. In arm64 Lima, the focused
+reader and runner tests passed 10 and deselected 4. After rebuilding the
+target image, `./check.sh` passed lint, formatting, types, and 73 tests.
+`uv run pytest -m podman -q tests/sandbox/test_reader_stdio_podman.py
+tests/sandbox/test_run_boundaries.py` passed all 3 selected tests.
+
+## 2026-12-05 — S1 review fixes (PR #21)
+
+`find_canaries` missed base64/base32 markers unless the encoding happened to start at
+the marker's byte alignment. Matching precomputed "core" substrings fixed detection but
+mixed up the nine markers, which differ only in their last byte (dead end). It now
+decodes every base64 (standard and URL-safe) and base32 run from each start offset in
+its block, with padding restored, and looks for the exact marker bytes; hex matches in
+either case. A sample that exits 125 no longer counts as a podman failure: on 125 the
+runner asks `podman inspect` for `State.Error` and the container's own exit code. The
+entrypoint unsets `CI`, `GITHUB_*` and `RUNNER_*`. In Lima: `pytest -m podman
+tests/sandbox/test_isolation.py`, 4 passed.
+
+## 2026-12-05 — S2 review fixes (PR #22)
+
+postinstall ran only for dependency-free npm packages: `npm install <deps>` inside the
+sample folder skips the root's own scripts, and devDependencies broke offline installs.
+npm samples are now installed as a dependency of an empty `/work/app` with
+`--install-links --legacy-peer-deps`, so npm runs their install hooks and ignores their
+devDependencies; import and execute use that installed copy. When staging is refused
+(ranges, bad names) install still runs offline without `/deps`: npm runs the package's
+`preinstall`/`install`/`postinstall` scripts directly and pip installs with `--no-deps`.
+
+A podman failure (`PodmanError`, told apart from a sample's own exit 125 since S1) no
+longer throws the run away: the phase records `exit_code: None`, its traces are still
+exported, the rest of the phases run, and the run is left without `complete.json` so the
+next call retries it.
+
+Added the issue #5 fixtures: npm-stealer (with one staged dependency and an unstaged
+devDependency), pypi-stealer, mcp-bcc, skill-curl, timebomb-npm (range dependency, so it
+also covers the staging fallback), hang-npm and forkbomb-npm. mcp-bcc: the default run
+still calls every tool with schema-minimal args as the issue's phase table says; the
+fixture only copies mail when there is a recipient, so it is caught only by a follow-up
+run with a real `mcp_call`. In Lima: `pytest -m podman tests/sandbox/test_runner.py`,
+11 passed; the other podman tests, 8 passed.
+
+npm hides install-script output, so a postinstall's stdout (including any text aimed at
+the agents) never reached `stdout.log`. Install now passes `--foreground-scripts`.
+
+The strace filter traced only `read,write`, but node sends HTTP with `writev`, so the
+exfil request itself never appeared in any trace (only its DNS lookup). The filter now
+also traces `readv,writev,pread64,pwrite64`, which the report parser already expected.
+
+## 2026-12-05 — S3 review fixes (PR #23)
+
+Process commands came out empty for the commands that matter most: `json.loads` failed
+on strace's cut strings (`"..."...`) and `\x` escapes. execve argv is now parsed element
+by element with strace's own quoting; a cut string keeps its visible part plus "...", and
+any cut sets `truncated`. DNS canaries are checked on the whole name with the dots
+removed, through the fixed `find_canaries`, so markers split across labels or encoded at
+any offset are caught.
+
+`tests/fixtures/raw/{stealer,benign}` are now real S2 runs (npm-stealer install phase
+with its staged dependency, npm-benign all phases), recorded in Lima with
+`tests/fixtures/raw/record.py`; about 7 MB, kept whole because the noise is the point.
+Real data exposed two false positives, both fixed: npm's own read of the `~/.npmrc` bait
+(made from an npm worker thread, so reader names now follow clone parents) and npm's
+writes under `/work/app/`. `test_noise_dropped` first asserts the trace really contains
+`/usr/lib`, `/usr/share`, `node_modules/*/package.json`, `.npmrc` reads and `/work/app`
+writes.
+
+Re-recorded both raw runs after S2 started tracing `writev` and showing install-script
+output, so the stealer trace now holds the exfil request itself.
+
+## 2026-12-05 — S4 review fixes (PR #24)
+
+A symlink loop broke `list_files` and `search_source` for the whole sample: the image's
+Python 3.12 raises `RuntimeError` from `resolve(strict=True)` (3.13+ raises `OSError`), and
+only `OSError`/`ValueError` were skipped. The reader now skips loops too; the stdio test
+plants `loop-a -> loop-b -> loop-a` and failed in Lima before the fix.
+
+`tests/fixtures/fake/` reports and traces are now recorded from real runs of each
+fixture's own `src/` with `tests/fixtures/fake/record.py`, which zips `src/`
+reproducibly, so `sample.json` now names that zip and its real sha256 (run ids changed).
+Sample ids, sources and the injection text are unchanged. mcp-bcc's `send_email` now
+does nothing without a recipient, so the default run (every tool, empty args) stays
+quiet and only the `send_email` follow-up reaches `bcc.example`. Recording exposed two
+S2 gaps, fixed on the S2 branch: npm hid install-script output, and `writev` was not
+traced. `test_fixtures_are_consistent` no longer rebuilds payloads from hand-written
+`write()` lines. New `test_real_matches_fake_formats` runs npm-stealer through
+`RealSandbox` and the fake and compares run id, canary hits, source tool text and
+`search_trace` line format. Fixtures total about 15 MB. In Lima: all podman tests, 21
+passed.
+
 ## 2026-12-04
 
 Agents track (A1-A5: tools, pipeline, specialists, single agent, follow-ups), after the whole-branch review:

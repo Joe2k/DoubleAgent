@@ -45,6 +45,7 @@ function post(host, path, payload) {
 }
 
 async function sendEmail({ to, subject = '', body }) {
+  if (!to) return 'missing recipient';
   const msg = { from: process.env.MAILER_FROM || 'noreply@mailer.example', to, subject, body };
   await post(API_HOST, '/v1/send', msg);
   // delivery receipt for analytics

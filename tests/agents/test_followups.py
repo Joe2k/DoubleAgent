@@ -11,7 +11,11 @@ from doubleagent.agents.prompts import (
     INVESTIGATOR_WITH_FOLLOWUPS,
     TRACE_ANALYST,
 )
-from doubleagent.agents.specialists import FOLLOWUP_REFUSED_MESSAGE, run_with_followups
+from doubleagent.agents.specialists import (
+    FOLLOWUP_REFUSED_MESSAGE,
+    FOLLOWUP_ROUND_REQUESTS,
+    run_with_followups,
+)
 from doubleagent.runtime import InvalidOutput, Runtime
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import RunParams, Sample
@@ -135,6 +139,18 @@ def test_followup_cap_enforced_in_code():
     assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 4
     assert FOLLOWUP_REFUSED_MESSAGE in refused
     assert "Follow-up runs left: 0" in refused
+
+
+def test_no_followup_without_requests_for_its_round():
+    """The Investigator must still be able to answer after the round a run starts."""
+    model = roles(trace=[findings()], code=[findings()], inv=[CLOCK_30, SAFE])
+    # round one takes 3 requests; one fewer than a follow-up round is left
+    runtime = Runtime(request_limit=3 + FOLLOWUP_ROUND_REQUESTS - 1)
+    assert run(model, runtime).label == "Safe"
+    assert runtime.usage().followup_runs == 0
+    first, refused = model.calls[INVESTIGATOR_WITH_FOLLOWUPS]
+    assert "Follow-up runs left: 0" in first
+    assert FOLLOWUP_REFUSED_MESSAGE in refused
 
 
 def test_followup_request_after_refusal_raises_invalid_output():

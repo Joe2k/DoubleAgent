@@ -1,9 +1,11 @@
 """Strands Graph helpers shared by the pipeline and specialists architectures."""
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from strands import Agent
 from strands.agent.agent_result import AgentResult
 from strands.telemetry import EventLoopMetrics
 from strands.types.content import ContentBlock
@@ -11,6 +13,11 @@ from strands.types.content import ContentBlock
 from doubleagent.agents.prompts import Findings
 from doubleagent.runtime import InvalidOutput
 from doubleagent.schemas import Finding
+
+# Model calls in which an analyst's tool calls run; it answers on the next one. With
+# Strands forcing a missed structured output, and one refused tool call, it makes at
+# most ANALYST_TURNS + 3 requests.
+ANALYST_TURNS = 6
 
 # Quotes are package text; the Investigator sees at most this much of each. A prefix of
 # a valid quote is still valid.
@@ -39,6 +46,12 @@ class OwnInputNode:
         yield {"result": await self.invoke_async()}
 
 
+def run_analyst(agent: Agent, prompt: str) -> Awaitable[AgentResult]:
+    """Run an analyst built with tools limited to ANALYST_TURNS; past its request
+    bound it stops without Findings (InvalidOutput downstream)."""
+    return agent.invoke_async(prompt, limits={"turns": ANALYST_TURNS + 3})
+
+
 def text_result(text: str) -> AgentResult:
     """An AgentResult whose str() (what the Graph passes downstream) is `text`."""
     content: list[ContentBlock] = [{"text": text}] if text else []
@@ -55,6 +68,17 @@ def analyst_findings(result: AgentResult | None) -> list[Finding]:
     if not isinstance(output, Findings):
         raise InvalidOutput("analyst produced no valid Findings")
     return output.findings
+
+
+_LINE_RANGE = re.compile(r"(:[1-9][0-9]*)-[0-9]+$")
+
+
+def first_line_refs(findings: list[Finding]) -> list[Finding]:
+    """Small models cite line ranges (`index.js:13-14`); refs name one line, so keep
+    the first. A multi-line quote is still checked from there."""
+    return [
+        f.model_copy(update={"ref": _LINE_RANGE.sub(r"\1", f.ref)}) for f in findings
+    ]
 
 
 def cut_quotes(findings: list[Finding]) -> list[Finding]:

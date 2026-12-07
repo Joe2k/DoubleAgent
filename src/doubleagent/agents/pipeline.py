@@ -13,9 +13,11 @@ from strands.multiagent import GraphBuilder
 from strands.types.exceptions import StructuredOutputException
 
 from doubleagent.agents.graph import (
+    ANALYST_TURNS,
     OwnInputNode,
     analyst_findings,
     cut_quotes,
+    run_analyst,
     text_result,
 )
 from doubleagent.agents.prompts import (
@@ -52,7 +54,7 @@ async def run_pipeline(
             "log_reader",
             LOG_READER,
             model_size="small",
-            tools=trace_tools(client),
+            tools=trace_tools(client, ANALYST_TURNS),
             structured_output_model=Findings,
             model=model,
         )
@@ -65,7 +67,7 @@ async def run_pipeline(
         )
 
         async def read_log() -> AgentResult:
-            found = analyst_findings(await log_reader.invoke_async(log_reader_prompt))
+            found = analyst_findings(await run_analyst(log_reader, log_reader_prompt))
             findings_json = Findings(findings=cut_quotes(found)).model_dump_json()
             return text_result(f"Log Reader findings:\n{wrap_untrusted(findings_json)}")
 

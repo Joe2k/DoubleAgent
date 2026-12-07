@@ -341,3 +341,35 @@ chars keep their real start plus `[cut: line has N chars]` in `read_file` and
 fake backend gives the same text, and the tool descriptions explain both marks. Known
 gaps: text past char 4096 of a line can't be quoted, and the fake has no 64 KiB response
 cap. Left for the podman VM: reader container cleanup.
+
+## 2026-12-07 — Follow-ups verified in a local Lima VM (issues #31-#34)
+
+Set up on an Apple Silicon Mac: `limactl start --name=da template:podman` (Fedora 45,
+aarch64, rootless podman 6.2.1, cgroup v2 with cpu/memory/pids, ptrace_scope 1), only the
+repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktrees held
+`flock /tmp/da-vm.lock` because the image tags are shared, and each worktree used its own
+`UV_PROJECT_ENVIRONMENT` so the Mac `.venv` stays untouched.
+
+- Driver (#32): skill scripts, npm bins, console scripts and MCP tool calls all run when an
+  earlier one fails; the phase exits with the first failure's code. npm bins run through
+  node, or through their own shebang interpreter when it isn't node. The sample's env
+  drops the driver's `DA_*` keys except the `DA_TEST_TOKEN` canary. Known gap: a sample
+  can still read them from `/proc/<pid>/environ` of the driver (same uid); it can also spot
+  the sandbox through `TracerPid`, so this isn't worth a bigger redesign now.
+- Big logs: a stdout/stderr log over 16 MiB keeps its end after a marker (the report reads
+  only the tail) and sets `truncated`, instead of being dropped.
+- Full evidence volume: a 300k-syscall probe filled the 64 MiB `/out` tmpfs and strace
+  failed with ENOSPC, so the trace lost everything after that point and the head/tail cut
+  kept a fake "tail". The runner now ends each such trace with a
+  `[doubleagent] trace cut here: the evidence volume was full...` line (found by
+  `search_trace`, sets `truncated`). The sink logs are separate, so network evidence and
+  `canary_exfil` still hold. A true rolling tail would need strace to pipe its output,
+  which it can't do with `-ff`.
+- Fixtures: the recorded sha256 only matched the recording machine because deflate output
+  depends on the zlib build. `record.py` now stores files uncompressed; the fake fixtures
+  are re-recorded in the VM (new run ids) and the Mac reproduces every digest.
+- Checked in the VM: benign npm report has no `.npmrc`/`/work/app`/`file:` noise; smtplib
+  sends through DATA on 25 and 587; a 230k-line trace is cut with the marker; a DNS flood
+  stops `dns.log` at its cap while lookups still resolve; the stealer's exfil `writev`
+  shows the canary within strace's 256 bytes; `test_real_matches_fake_formats`,
+  follow-up isolation and the Python 3.12 reader tests pass.

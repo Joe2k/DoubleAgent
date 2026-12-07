@@ -1,5 +1,6 @@
-# Runs ./check.sh (ruff, ruff format, ty, pytest) on every PR and on main.
-# Skips `live` (paid model calls) and `podman` (needs the sandbox images) tests.
+# Runs ./check.sh (ruff, ruff format, ty, pytest) on every PR and on main, skipping
+# `live` (paid model calls) and `podman` tests. The podman job builds the sandbox images
+# and runs the `podman` tests on the runner's rootless podman.
 name: check
 
 on:
@@ -31,3 +32,22 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: ./check.sh
+
+  podman:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked
+      # Fails the job if podman is missing (the tests would only skip).
+      - run: podman info --format 'rootless={{.Host.Security.Rootless}} {{.Host.CgroupControllers}}'
+      - run: uv run python -c "from doubleagent.sandbox.podman import build_images; build_images()"
+      - run: uv run pytest -q -rs -m "podman and not live" tests

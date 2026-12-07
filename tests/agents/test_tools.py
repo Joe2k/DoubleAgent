@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 
+from fakes import default_run_id, upload_line
 from strands import Agent
 from strands.types.tools import ToolResult
 
@@ -16,7 +17,7 @@ from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import Finding, McpToolCall, RunParams
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "fake"
-STEALER_RUN = "3f0c575b87ad-44136fa355b3678a"
+STEALER_RUN = default_run_id("npm/npm-stealer")
 SEND_EMAIL = RunParams(
     mcp_call=McpToolCall(name="send_email", args={"to": "a@b.c", "body": "hi"})
 )
@@ -78,7 +79,8 @@ def test_agent_calls_sandbox_through_mcp():
         )
     found, refused = tool_results(agent)
     assert found["status"] == "success"
-    assert f"{STEALER_RUN}:37: " in result_text(found)
+    upload_ref, _ = upload_line(FakeSandbox(FIXTURES), STEALER_RUN)
+    assert f"{upload_ref}: " in result_text(found)
     assert refused["status"] == "error" and "escape" in result_text(refused)
     assert "<untrusted_data>" not in result_text(refused)  # sandbox's own message
 

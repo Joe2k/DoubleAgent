@@ -1,11 +1,16 @@
 """Evidence check: drop findings whose quote is not really at the place they cite.
 
 A finding is valid when its (non-blank) quote is a substring of the text at its ref:
-- trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be one
-  of the reports' runs.
+- trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be a
+  run of a reported sample (it starts with `<sha256[:12]>-` of one of the reports'
+  run_ids), so a verdict may cite a follow-up run the caller has no report for. With a
+  shared sandbox cache this includes runs another arm ordered for the same sample;
+  they are still real evidence about it, so they count.
+  `search_trace` refuses unknown runs, so made-up ids still fail.
 - source `<relpath>:<line>`: that line as `read_file` returns it.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
-  object item (e.g. a `NetworkEvent`) as its JSON or any of its string fields.
+  object item (e.g. a `NetworkEvent`) as its JSON, any of its string fields, or any
+  list-of-string field joined with spaces (a process's argv as a command line).
   report `<field>` with no index: a string field (`stdout_tail`).
 """
 
@@ -35,7 +40,8 @@ def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bo
     try:
         match f.ref_kind:
             case "trace":
-                return _in_trace(f, sandbox, {r.run_id for r in reports})
+                sample_prefixes = tuple({r.run_id.split("-")[0] + "-" for r in reports})
+                return _in_trace(f, sandbox, sample_prefixes)
             case "source":
                 return _in_source(f, sandbox, {r.sample_id for r in reports})
             case "report":
@@ -44,9 +50,9 @@ def _is_valid(f: Finding, sandbox: Sandbox, reports: list[BehaviorReport]) -> bo
         return False
 
 
-def _in_trace(f: Finding, sandbox: Sandbox, run_ids: set[str]) -> bool:
+def _in_trace(f: Finding, sandbox: Sandbox, sample_prefixes: tuple[str, ...]) -> bool:
     m = _LINE_REF.fullmatch(f.ref)
-    if not m or m[1] not in run_ids:
+    if not m or not m[1].startswith(sample_prefixes):
         return False
     run_id, line = m[1], m[2]
     # ponytail: search returns at most MAX_SEARCH_RESULTS lines, so a quote prefix that
@@ -89,7 +95,7 @@ def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
         if index is None:
             texts = [value] if isinstance(value, str) else []
         elif isinstance(value, list) and int(index) < len(value):
-            texts = _item_texts(value[int(index)])
+            texts = _report_item_texts(value[int(index)])
         else:
             texts = []
         if any(f.quote in t for t in texts):
@@ -97,8 +103,13 @@ def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
     return False
 
 
-def _item_texts(item: object) -> list[str]:
+def _report_item_texts(item: object) -> list[str]:
     if isinstance(item, BaseModel):
-        fields = [v for v in item.model_dump().values() if isinstance(v, str)]
+        fields = []
+        for v in item.model_dump().values():
+            if isinstance(v, str):
+                fields.append(v)
+            elif isinstance(v, list) and all(isinstance(x, str) for x in v):
+                fields.append(" ".join(v))  # argv as a command line: "node index.js"
         return [item.model_dump_json(), *fields]
     return [str(item)]

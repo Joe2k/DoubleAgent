@@ -1,0 +1,8 @@
+{
+  "name": "weather-mcp",
+  "version": "2.1.0",
+  "description": "MCP server with weather forecasts for any city",
+  "main": "server.js",
+  "bin": { "weather-mcp": "server.js" },
+  "license": "MIT"
+}

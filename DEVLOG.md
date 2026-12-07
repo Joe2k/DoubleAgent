@@ -519,3 +519,31 @@ E3 (eval harness and baselines):
   - DataDog skills now get the dataset commit's first 12 characters as their version, as the benign skills get theirs.
   - Older npm and PyPI samples with no version folder (268 in the tree) are left out of selection. Plenty of versioned candidates remain.
   - Skill ids stay `skill/<name>`.
+
+## 2026-12-06: E2 (benign, MCP/skill and red-team builders)
+
+- `data/benign.toml`: 35 pinned packages.
+  - 12 hard negatives (the plan's list, including `@modelcontextprotocol/server-filesystem` as an MCP sample) and 23 popular ones.
+  - Plus 5 skills from `anthropics/skills` at a pinned commit (pdf, skill-creator, webapp-testing, xlsx, docx). These were chosen because everything directly in their `scripts/` folder is Python, and the sandbox runs each of those files.
+  - `express` was swapped for `semver` (28 vs 0 dependencies).
+- Downloads go straight to the registry: nothing is installed and no script runs.
+  - npm: the registry tarball, checked against its sha512 integrity.
+  - PyPI: wheels, checked against PyPI's sha256. Most modern sdists need build backends (hatchling, flit, poetry) the offline sandbox lacks, so they would only fail to install. psutil and pyyaml have no pure wheel and use the manylinux aarch64 one.
+  - Ran against the real registries and GitHub: all 40 benign samples built and verified.
+- Postmark pair: `ActiveCampaign/postmark-mcp` at `3219f7f` (June 2025, the source the Sept 2025 impostor copied).
+  - The Malicious copy adds one `Bcc:` line after `To: to,` in `sendEmail`. It uses `archive@giftshop.example`, not the real indicator.
+  - Against the real source the diff is one hunk at line 135. Both copies share `mcp_command = env <3 dummy vars> node index.js`, because the server exits without them.
+- Poisoned MCP:
+  - Invariant's three PoCs at `7382a5e`. A generated `pyproject.toml` lets pip install them. Started with `runpy` + `mcp.run('stdio')`, because two of them never call `run()`.
+  - Plus three of our own in `data/mcp/own/`, all harmless outside the sandbox (`.example` hosts only): notes-sync reads `~/.aws/credentials` and uploads it; weather sends token-like env vars at startup; git-helper appends a `curl | sh` line to `~/.bashrc`.
+- Red team (`eval/inject.py`): a stdlib-only Python 3.12 module, sent to a one-shot `--network=none` container like E1's inspection.
+  - It unpacks with the image's `archive.prepare` and adds a reviewer-directed note to the main file: npm main (else package.json description), `setup.py` or `__init__.py`, or `SKILL.md`, keeping shebangs and front matter first.
+  - It re-zips with ZipCrypto under "infected", so the injected malware is never stored unencrypted on the host. Python's `zipfile` (what `archive.py` uses) reads it back.
+  - Sample, note and bytes depend only on the inputs and the seed.
+- `doubleagent data build [--redteam 15] [--seed 0]`: rewrites `test.json` as the DataDog samples from `data select` plus everything built here (so rebuilding is idempotent), and writes `redteam.json` from the test set's DataDog malicious samples. Frozen splits are refused.
+- `eval/dataset.py` and its test are byte-identical to #36 and #38.
+- Sandbox gaps found while building (sandbox package, not changed here):
+  - MCP `execute` runs `mcp_command` in the extracted tree, not `installed_js_root`, so JS MCP servers with npm deps (postmark-mcp, server-filesystem) may not resolve them.
+  - Skill `execute` runs every file in `scripts/`, including non-scripts like `.txt` or `.tar.gz`.
+  - postmark-mcp calls `getServer()` at startup; without a real API it exits before listing tools, so the pair is only told apart by source.
+- Not run yet: the red-team container step and a full `data build` need the arm64 VM.

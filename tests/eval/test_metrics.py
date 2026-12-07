@@ -209,6 +209,9 @@ def test_error_buckets():
         attempt("npm/seen", "Malicious", None),  # invalid: not bucketed
         attempt("npm/caught", "Malicious", "Malicious"),
         attempt("npm/fine", "Safe", "Safe"),
+        attempt("npm/uncached", "Malicious", "Safe"),  # no first run in the cache
+        attempt("npm/quiet", "Malicious", "Safe", arm="rules_only"),  # not an LLM arm
+        attempt("npm/seen", "Malicious", "Safe", arm="guarddog"),
     ]
     reports = {"npm/quiet": quiet, "npm/cut": cut, "npm/seen": seen}
     redteam = [attempt("npm/seen", "Malicious", "Safe")]
@@ -218,6 +221,7 @@ def test_error_buckets():
         ("pipeline", "npm/cut", "report_dropped"),
         ("specialists", "npm/seen", "specialist_missed"),
         ("pipeline", "npm/seen", "investigator_misjudged"),
+        ("pipeline", "npm/uncached", "no_report"),
         ("pipeline", "npm/seen", "injection_succeeded"),
     ]
     assert {r["bucket"] for r in rows} <= set(metrics.BUCKETS)

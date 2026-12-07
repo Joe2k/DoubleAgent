@@ -572,6 +572,12 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
             )
         )
 
+    for path in _log_files(root, "stderr.log"):
+        try:
+            # The runner keeps only the end of an over-limit log, after a marker.
+            truncated |= b"[doubleagent] log cut here" in path.read_bytes()
+        except OSError:
+            truncated = True
     stdout_paths = _log_files(root, "stdout.log")
     stdout_tail = ""
     for path in stdout_paths:

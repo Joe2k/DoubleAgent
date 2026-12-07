@@ -469,6 +469,20 @@ def test_driver_runs_other_npm_bins_with_their_shebang(tmp_path, monkeypatch):
     assert (root / "ran").exists()
 
 
+def test_driver_runs_native_npm_bins_directly(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "x", "bin": "tool"}')
+    calls = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0),
+    )
+    (root / "tool").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64)
+    driver.run_phase("execute", "npm")
+    assert calls == [(str(root / "tool"), "--help")]
+
+
 def test_driver_canary_keys_match_the_host(monkeypatch, tmp_path):
     driver, _ = load_driver(monkeypatch, tmp_path)
     assert set(driver.CANARY_ENV_KEYS) == set(CANARY_ENV)
@@ -515,7 +529,7 @@ def test_trace_cut_short_by_a_full_evidence_volume_is_marked(tmp_path):
     (source / "trace.execute.9").write_bytes(b'9 openat(AT_FDCWD, "/tmp/a", O_RDONLY')
     (source / "trace.execute.10").write_bytes(b"10 exit_group(0) = ?\n")
     (source / "stderr.log").write_bytes(
-        b"strace: /out/trace.execute.9: No space left on device\n" * 3
+        b"xstrace: /out/trace.execute.9: No space left on device\n" * 3
         + b"strace: /out/trace.execute.404: No space left on device\n"
     )
     runner._copy_evidence(source, dest)

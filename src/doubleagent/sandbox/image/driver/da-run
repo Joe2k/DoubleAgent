@@ -176,7 +176,9 @@ def run_phase(phase, ecosystem):
                 except OSError:
                     first_line = b""
                 shebang = first_line[2:].decode("utf-8", "replace").split()
-                if first_line.startswith(b"#!") and shebang and b"node" not in first_line:
+                if first_line.startswith(b"\x7fELF"):
+                    run(str(executable), "--help", cwd=root)  # a native binary
+                elif first_line.startswith(b"#!") and shebang and b"node" not in first_line:
                     # Another interpreter's shebang (e.g. sh): run the bin with it, as
                     # npm would, without needing the exec bit.
                     run(*shebang, str(executable), "--help", cwd=root)

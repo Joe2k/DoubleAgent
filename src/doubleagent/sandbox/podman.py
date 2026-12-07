@@ -155,9 +155,14 @@ def run_container(
 def _export_output(volume: str, out_dir: Path) -> None:
     """Copy regular, top-level evidence after the target has stopped."""
     holder = volume.replace("da-work-", "da-holder-", 1)
-    with subprocess.Popen(
-        ["podman", "cp", f"{holder}:/scratch/.", "-"], stdout=subprocess.PIPE
-    ) as copy:
+    with (
+        tempfile.TemporaryFile() as errors,  # a file, so a chatty podman can't block
+        subprocess.Popen(
+            ["podman", "cp", f"{holder}:/scratch/.", "-"],
+            stdout=subprocess.PIPE,
+            stderr=errors,
+        ) as copy,
+    ):
         assert copy.stdout is not None
         total = 0
         with tarfile.open(fileobj=copy.stdout, mode="r|") as archive:
@@ -178,7 +183,9 @@ def _export_output(volume: str, out_dir: Path) -> None:
                         shutil.copyfileobj(data, output)
         copy.stdout.close()
         if copy.wait(timeout=15):
-            raise RuntimeError("could not export container evidence")
+            errors.seek(0)
+            reason = errors.read(1024).decode("utf-8", "replace").strip()
+            raise RuntimeError(f"could not export container evidence: {reason}")
 
 
 def _execute(

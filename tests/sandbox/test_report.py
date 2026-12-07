@@ -131,6 +131,11 @@ def test_cut_stdout_log_marks_report_truncated(tmp_path):
     report = report_for(tmp_path)
     assert report.truncated
     assert report.stdout_tail.endswith(r"last line\n")
+    (tmp_path / "stdout.log").write_bytes(b"last line\n")
+    (tmp_path / "stderr.log").write_bytes(
+        b"[doubleagent] log cut here: the start was over the size limit\nerror\n"
+    )
+    assert report_for(tmp_path).truncated
 
 
 def test_only_successful_external_file_write_counts(tmp_path):

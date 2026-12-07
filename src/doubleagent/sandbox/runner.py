@@ -29,9 +29,10 @@ TRACE_CUT = b"[doubleagent] trace cut here: the middle was over the size limit\n
 # Ends a trace that strace stopped writing because the evidence volume was full: the
 # run went on, but its later syscalls are missing. report.build sets `truncated` on it.
 TRACE_LOST = b"[doubleagent] trace cut here: the evidence volume was full, later lines are lost\n"
-# What strace prints for each line it could not write.
+# What strace prints for each line it could not write. Not anchored to a line start:
+# the sample shares stderr and could put bytes in front of strace's message.
 _TRACE_WRITE_FAILED = re.compile(
-    rb"^strace: /out/(trace\.[a-z]+\.\d+): No space left on device$", re.MULTILINE
+    rb"strace: /out/(trace\.[a-z]+\.\d+): No space left on device"
 )
 # Starts the part of an over-limit stdout or stderr log that was kept (its end, which is
 # what the report's stdout_tail reads); report.build sets `truncated` on it.
@@ -140,11 +141,10 @@ def _mark_lost_traces(source: Path, dest: Path) -> None:
         if trace.is_file():
             with trace.open("rb+") as stream:
                 stream.seek(0, os.SEEK_END)
-                if (
-                    stream.tell()
-                    and (stream.seek(-1, os.SEEK_END), stream.read(1))[1] != b"\n"
-                ):
-                    stream.write(b"\n")
+                if stream.tell():
+                    stream.seek(-1, os.SEEK_END)
+                    if stream.read(1) != b"\n":
+                        stream.write(b"\n")
                 stream.write(TRACE_LOST)
 
 

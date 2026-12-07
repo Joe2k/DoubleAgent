@@ -342,7 +342,7 @@ fake backend gives the same text, and the tool descriptions explain both marks. 
 gaps: text past char 4096 of a line can't be quoted, and the fake has no 64 KiB response
 cap. Left for the podman VM: reader container cleanup.
 
-## 2026-12-07 — Follow-ups verified in a local Lima VM (issues #31-#34)
+## 2026-12-06 — Follow-ups verified in a local Lima VM (issues #31-#34)
 
 Set up on an Apple Silicon Mac: `limactl start --name=da template:podman` (Fedora 45,
 aarch64, rootless podman 6.2.1, cgroup v2 with cpu/memory/pids, ptrace_scope 1), only the
@@ -352,10 +352,18 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
 
 - Driver (#32): skill scripts, npm bins, console scripts and MCP tool calls all run when an
   earlier one fails; the phase exits with the first failure's code. npm bins run through
-  node, or through their own shebang interpreter when it isn't node. The sample's env
+  node, through their own shebang interpreter when it isn't node, or directly when
+  they are native binaries. The sample's env
   drops the driver's `DA_*` keys except the `DA_TEST_TOKEN` canary. Known gap: a sample
   can still read them from `/proc/<pid>/environ` of the driver (same uid); it can also spot
   the sandbox through `TracerPid`, so this isn't worth a bigger redesign now.
+- Readers (#34): reader containers start with `--rm` and `doubleagent.role=reader` /
+  `doubleagent.owner_pid` labels. Before the first reader, leftovers whose owner process
+  is gone are removed (only ours, never a live server's); a failing cleanup is logged and
+  doesn't block reading. 50 start/close loops in the VM left nothing behind.
+- Mounts (#31): the isolation test checks every mount in `/proc/self/mountinfo` by point,
+  type and root. A throwaway run with three extra bind mounts (a host tmpfs dir on
+  `/work` and on `/dev/leak`, a home dir on `/srv/leak`) failed it, as it should.
 - Big logs: a stdout/stderr log over 16 MiB keeps its end after a marker (the report reads
   only the tail) and sets `truncated`, instead of being dropped.
 - Full evidence volume: a 300k-syscall probe filled the 64 MiB `/out` tmpfs and strace

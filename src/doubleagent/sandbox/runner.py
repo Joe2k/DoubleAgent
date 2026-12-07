@@ -1,6 +1,7 @@
 """Host orchestration, isolated phase evidence, and atomic run cache."""
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -84,6 +85,21 @@ def _complete(path: Path, run_id: str, sample: Sample) -> bool:
 
 def _fingerprint(data: dict) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+@functools.cache
+def _image_key() -> str:
+    """Digest of the image and sink build files: a run made by another image (a
+    changed driver, say) is rebuilt, not reused."""
+    digest = hashlib.sha256()
+    for folder in ("image", "sink"):
+        root = podman.PACKAGE / folder
+        for path in sorted(p for p in root.rglob("*") if p.is_file()):
+            if "__pycache__" in path.parts:
+                continue
+            digest.update(path.relative_to(podman.PACKAGE).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def _sample_key(sample: Sample) -> str:
@@ -328,16 +344,18 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
         # Not in params_key when it's the default; runs cached before full
         # dependencies existed have no entry and are rebuilt, not reused.
         "dependencies": params.dependencies,
+        "image_key": _image_key(),
     }
     lock_path = RUNS / f".{run_id}.lock"
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         marker = _completion(final, run_id)
+        image_free = {k: v for k, v in expected.items() if k != "image_key"}
         if (
             marker is not None
             and "sample_key" in marker
             and "dependencies" in marker
-            and marker != expected
+            and {k: v for k, v in marker.items() if k != "image_key"} != image_free
         ):
             raise ValueError("run ID conflicts with existing cache provenance")
         if marker == expected:

@@ -301,6 +301,28 @@ def test_runs_cached_before_full_dependencies_are_rebuilt(
     assert len(isolated_phase) == 3 + 3
 
 
+@pytest.mark.parametrize("older", ["other-image", None])
+def test_runs_cached_by_another_image_are_rebuilt(
+    tmp_path, monkeypatch, isolated_phase, older
+):
+    """A driver or image change must not hide behind runs it never made."""
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        runner, "prefetch_dependencies", lambda *_: (tmp_path, "", True)
+    )
+    raw = runner.run_in_sandbox(fixture)
+    assert runner.run_in_sandbox(fixture).dir == raw.dir
+    assert len(isolated_phase) == 3  # the same image: reused
+    marker = json.loads((raw.dir / "complete.json").read_text())
+    if older:
+        marker["image_key"] = older
+    else:
+        del marker["image_key"]  # what a sandbox before image keys wrote
+    (raw.dir / "complete.json").write_text(json.dumps(marker))
+    assert runner.run_in_sandbox(fixture).dir == raw.dir
+    assert len(isolated_phase) == 3 + 3
+
+
 def test_snapshots_the_sink_after_draining(tmp_path, monkeypatch, isolated_phase):
     fixture = sample(tmp_path, monkeypatch)
     raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))

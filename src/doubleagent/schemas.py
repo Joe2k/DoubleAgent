@@ -72,6 +72,9 @@ class RunParams(BaseModel):
     env_set: dict[str, str] = {}
     env_unset: tuple[str, ...] = ()
     mcp_call: McpToolCall | None = None
+    # "full": the whole dependency tree, resolved from the registries before the run and
+    # installed offline. "exact": only exact pins of dependency-free packages.
+    dependencies: Literal["full", "exact"] = "full"
 
     @field_validator("phases")
     @classmethod

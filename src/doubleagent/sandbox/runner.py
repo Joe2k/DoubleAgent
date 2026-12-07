@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
@@ -184,8 +185,76 @@ def _keep_tail(path: Path) -> bytes:
     return LOG_CUT + tail.partition(b"\n")[2]
 
 
-def prefetch_dependencies(sample: Sample) -> Path:
-    """Stage only validated dependency pins from an isolated metadata read."""
+def prefetch_dependencies(sample: Sample, dependencies: str) -> tuple[Path, str]:
+    """Staged dependencies for the install phase, and a note for stderr.log when the
+    full tree could not be resolved and only exact pins were tried."""
+    declared = staging.check_declared(_declared(sample))
+    note = ""
+    if dependencies == "full" and declared:
+        try:
+            return resolve_dependencies(sample, declared), ""
+        except podman.PodmanError:
+            raise  # podman itself is broken: fail the run, don't save one without deps
+        # Network, registry or a refused/bad resolver answer: exact pins are next.
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            note = (
+                "install: full dependency resolution failed, trying exact pins: "
+                f"{str(exc)[:1024]}\n"
+            )
+    try:
+        return staging.stage_dependencies(declared, DEPS / sample.sha256), note
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"{note.strip()} {exc}".strip()) from exc
+
+
+def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
+    """The full dependency tree, resolved online from a manifest built here (never the
+    sample), downloaded and verified on the host, once per sample."""
+    cache = DEPS / f"{sample.sha256}-full"
+    if cache.is_dir():  # only ever created whole, by the rename below
+        return cache
+    npm = sample.language == "js"
+    request = (
+        staging.npm_manifest(declared)
+        if npm
+        else [item["name"] + item["spec"] for item in declared]
+    )
+    output_name = "package-lock.json" if npm else "pip-report.json"
+    with tempfile.TemporaryDirectory(prefix="da-resolve-") as tmp:
+        output = Path(tmp)
+        result = podman.run_online(
+            _IMAGE,
+            ["/opt/venv/bin/python", "-I", "/da/driver/resolve.py", output_name],
+            out_dir=output,
+            env={"DA_RESOLVE": json.dumps(request)},
+            timeout_s=180,
+        )
+        resolved = output / output_name
+        if result.exit_code != 0 or not resolved.is_file():
+            errors = (output / "stderr.log").read_bytes()[-1024:]
+            raise ValueError(f"resolver failed: {errors.decode(errors='replace')}")
+        if resolved.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("resolver output too large")
+        data = resolved.read_bytes()
+    DEPS.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix=f".{sample.sha256}-full.", dir=DEPS))
+    try:
+        if npm:
+            staging.stage_npm_lock(declared, data, staged)
+        else:
+            staging.stage_pip_report(data, staged)
+        staged.rename(cache)  # all at once, so a concurrent run never sees half
+    except OSError:
+        if not cache.is_dir():
+            raise
+        # Another run of this sample finished first; keep its tree.
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+    return cache
+
+
+def _declared(sample: Sample) -> list[dict]:
+    """Every dependency the sample declares, read without network by metadata.py."""
     with (
         tempfile.TemporaryDirectory(prefix="da-meta-") as tmp,
         podman.ensure_sink() as sink,
@@ -215,8 +284,8 @@ def prefetch_dependencies(sample: Sample) -> Path:
             raise ValueError("could not read offline dependency metadata")
         specs = json.loads(manifest.read_bytes())
         if not isinstance(specs, list):
-            raise TypeError("invalid dependency metadata")
-    return staging.stage_dependencies(specs, DEPS / sample.sha256)
+            raise ValueError("invalid dependency metadata")  # noqa: TRY004
+    return specs
 
 
 def _phases(sample: Sample, params: RunParams) -> tuple[str, ...]:
@@ -239,12 +308,20 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
         "params_key": _fingerprint(
             params.model_dump(mode="json", exclude_defaults=True)
         ),
+        # Not in params_key when it's the default; runs cached before full
+        # dependencies existed have no entry and are rebuilt, not reused.
+        "dependencies": params.dependencies,
     }
     lock_path = RUNS / f".{run_id}.lock"
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         marker = _completion(final, run_id)
-        if marker is not None and "sample_key" in marker and marker != expected:
+        if (
+            marker is not None
+            and "sample_key" in marker
+            and "dependencies" in marker
+            and marker != expected
+        ):
             raise ValueError("run ID conflicts with existing cache provenance")
         if marker == expected:
             try:
@@ -264,13 +341,15 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
             inputs = {"/input/artifact": artifact}
             if "install" in _phases(sample, params):
                 try:
-                    inputs["/deps"] = prefetch_dependencies(sample)
+                    inputs["/deps"], note = prefetch_dependencies(
+                        sample, params.dependencies
+                    )
                 except (ValueError, OSError) as exc:
                     # Install still runs offline without /deps: da-run then runs the
                     # package's own install scripts, which is where payloads live.
-                    (cache_tmp / "stderr.log").write_text(
-                        f"install: dependency staging failed: {str(exc)[:1024]}\n"
-                    )
+                    note = f"install: dependency staging failed: {str(exc)[:2048]}\n"
+                if note:
+                    (cache_tmp / "stderr.log").write_text(note)
             # A distinct mount for every phase; untrusted code can write only to this
             # disposable output. The private bounded volume carries package state.
             with (

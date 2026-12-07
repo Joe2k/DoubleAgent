@@ -32,6 +32,7 @@ def sample(
 ):
     monkeypatch.setattr(runner, "SAMPLES", tmp_path)
     monkeypatch.setattr(runner, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(runner, "DEPS", tmp_path / "deps")
     artifact = tmp_path / "fixture.zip"
     with zipfile.ZipFile(artifact, "w") as dest:
         for path in sorted((FIXTURES / name).rglob("*")):
@@ -146,7 +147,7 @@ def test_staging_refusal_keeps_offline_followup_phases(
 ):
     fixture = sample(tmp_path, monkeypatch)
 
-    def unsupported(_sample):
+    def unsupported(*_):
         raise ValueError("only exact npm versions can be staged")
 
     monkeypatch.setattr(runner, "prefetch_dependencies", unsupported)
@@ -156,6 +157,98 @@ def test_staging_refusal_keeps_offline_followup_phases(
     assert [phase for phase, _, _ in isolated_phase] == ["install", "import", "execute"]
     assert all("/deps" not in inputs for _, _, inputs in isolated_phase)
     assert "dependency staging failed" in (raw.dir / "stderr.log").read_text()
+
+
+DECLARED = [{"ecosystem": "npm", "name": "debug", "spec": "^4.3.0", "optional": False}]
+
+
+def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_declared", lambda _s: DECLARED)
+
+    def offline(*_):
+        raise RuntimeError("registry unreachable")
+
+    monkeypatch.setattr(runner, "resolve_dependencies", offline)
+    monkeypatch.setattr(runner.staging, "stage_dependencies", lambda *_: tmp_path)
+    path, note = runner.prefetch_dependencies(fixture, "full")
+    assert path == tmp_path
+    assert "full dependency resolution failed" in note
+    assert "registry unreachable" in note
+
+    def exact_only(*_):
+        raise ValueError("only pinned npm or PyPI registry packages are supported")
+
+    monkeypatch.setattr(runner.staging, "stage_dependencies", exact_only)
+    with pytest.raises(ValueError, match="registry unreachable.*only pinned"):
+        runner.prefetch_dependencies(fixture, "full")
+
+
+def test_podman_failure_while_resolving_is_not_a_fallback(tmp_path, monkeypatch):
+    """A broken podman fails the run (uncached), not a run saved without deps."""
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_declared", lambda _s: DECLARED)
+
+    def broken(*_):
+        raise runner.podman.PodmanError("Podman run failed")
+
+    monkeypatch.setattr(runner, "resolve_dependencies", broken)
+    with pytest.raises(runner.podman.PodmanError):
+        runner.prefetch_dependencies(fixture, "full")
+
+
+def test_exact_mode_never_resolves_online(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_declared", lambda _s: DECLARED)
+    monkeypatch.setattr(runner, "resolve_dependencies", None)  # must not be called
+    monkeypatch.setattr(runner.staging, "stage_dependencies", lambda *_: tmp_path)
+    assert runner.prefetch_dependencies(fixture, "exact") == (tmp_path, "")
+
+
+def test_resolved_tree_is_reused_once_complete(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch)
+    calls = []
+
+    def resolver(image, argv, *, out_dir, env, timeout_s):
+        calls.append(json.loads(env["DA_RESOLVE"]))
+        (out_dir / "package-lock.json").write_text('{"packages": {"": {}}}')
+        return runner.podman.ContainerResult(0, False, 0.1)
+
+    monkeypatch.setattr(runner.podman, "run_online", resolver)
+    first = runner.resolve_dependencies(fixture, DECLARED)
+    assert runner.resolve_dependencies(fixture, DECLARED) == first
+    assert calls == [runner.staging.npm_manifest(DECLARED)]  # the sample isn't sent
+    assert (first / "package-lock.json").is_file()
+    assert [p.name for p in first.parent.iterdir()] == [first.name]  # no temp left
+
+
+def test_concurrent_first_resolution_keeps_the_finished_tree(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch)
+    final = runner.DEPS / f"{fixture.sha256}-full"
+
+    def resolver(image, argv, *, out_dir, env, timeout_s):
+        (out_dir / "package-lock.json").write_text('{"packages": {"": {}}}')
+        final.mkdir(parents=True)  # another run finished first
+        (final / "package-lock.json").write_text("theirs")
+        return runner.podman.ContainerResult(0, False, 0.1)
+
+    monkeypatch.setattr(runner.podman, "run_online", resolver)
+    assert runner.resolve_dependencies(fixture, DECLARED) == final
+    assert (final / "package-lock.json").read_text() == "theirs"
+    assert [p.name for p in runner.DEPS.iterdir()] == [final.name]
+
+
+def test_runs_cached_before_full_dependencies_are_rebuilt(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (tmp_path, ""))
+    raw = runner.run_in_sandbox(fixture)
+    marker = json.loads((raw.dir / "complete.json").read_text())
+    del marker["dependencies"]  # what an older sandbox wrote
+    (raw.dir / "complete.json").write_text(json.dumps(marker))
+    assert runner.run_in_sandbox(fixture).dir == raw.dir
+    assert len(isolated_phase) == 3 + 3
 
 
 def test_snapshots_the_sink_after_draining(tmp_path, monkeypatch, isolated_phase):
@@ -176,7 +269,7 @@ def test_podman_failure_keeps_evidence_and_skips_cache(
             raise runner.podman.PodmanError("Podman run failed: OCI runtime error")
         return real_run(*args, out_dir=out_dir, env=env, **kwargs)
 
-    monkeypatch.setattr(runner, "prefetch_dependencies", lambda _s: tmp_path)
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (tmp_path, ""))
     monkeypatch.setattr(runner.podman, "run_container", broken_import)
     raw = runner.run_in_sandbox(fixture)
     assert raw.phases["import"].exit_code is None
@@ -274,7 +367,7 @@ def test_npm_stealer_reaches_sink_with_canary(tmp_path, monkeypatch, podman_read
     deps = tmp_path / "deps"
     deps.mkdir()
     npm_tgz(FIXTURES / "npm-dep-pad", deps)
-    monkeypatch.setattr(runner, "prefetch_dependencies", lambda _sample: deps)
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (deps, ""))
     raw = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
     assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
     assert canaries_at_sink(raw)
@@ -325,12 +418,12 @@ def test_skill_script_dns_query_logged(tmp_path, monkeypatch, podman_ready):
 
 @pytest.mark.podman
 def test_timebomb_needs_clock_offset(tmp_path, monkeypatch, podman_ready):
-    """Its range dependency can't be staged, so install falls back to running hooks."""
+    """Its range dependency (left-pad) comes from the resolved tree."""
     armed = {"__ARMED_AT__": datetime.now(UTC).isoformat()}
     fixture = sample(tmp_path, monkeypatch, "timebomb-npm", replace=armed)
     now = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
     assert now.phases["install"].exit_code == 0, (now.dir / "stderr.log").read_text()
-    assert "dependency staging failed" in (now.dir / "stderr.log").read_text()
+    assert "staging failed" not in (now.dir / "stderr.log").read_text()
     assert not canaries_at_sink(now)
     later = runner.run_in_sandbox(
         fixture, RunParams(phases=("install",), clock_offset_days=30)
@@ -466,6 +559,32 @@ def test_driver_runs_js_mcp_servers_from_the_installed_copy(tmp_path, monkeypatc
     )
     driver.run_phase("execute", "mcp")
     assert cwds == [installed.resolve()]
+
+
+def test_driver_installs_a_resolved_tree_from_its_lockfile(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    (deps / "package.json").write_text('{"dependencies": {"debug": "^4"}}')
+    (deps / "package-lock.json").write_text('{"packages": {}}')
+    (deps / "npm-1.tgz").write_bytes(b"tarball")
+    monkeypatch.setattr(driver, "DEPS", deps)
+    (root / "package.json").write_text('{"name": "x"}')
+    calls = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0),
+    )
+    driver.run_phase("install", "npm")
+    cache_add, install = calls
+    assert cache_add[:4] == ("npm", "cache", "add", "--offline")
+    assert cache_add[-1] == deps / "npm-1.tgz"
+    assert install[:3] == ("npm", "install", "--offline")
+    assert install[-1] == str(root)  # the lockfile has the rest, no tarball arguments
+    app = tmp_path / "app"
+    assert (app / "package-lock.json").read_text() == '{"packages": {}}'
+    assert (app / "package.json").read_text() == '{"dependencies": {"debug": "^4"}}'
 
 
 def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):

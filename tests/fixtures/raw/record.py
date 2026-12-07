@@ -51,8 +51,8 @@ with tarfile.open(deps / f"{meta['name']}-{meta['version']}.tgz", "w:gz") as tar
         tar.add(path, f"package/{path.relative_to(PKGS / 'npm-dep-pad').as_posix()}")
 
 
-def staged(sample: Sample) -> Path:
-    return deps
+def staged(sample: Sample, dependencies: str) -> tuple[Path, str]:
+    return deps, ""
 
 
 runner.prefetch_dependencies = staged  # ty: ignore[invalid-assignment]

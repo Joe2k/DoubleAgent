@@ -124,6 +124,12 @@ _QUOTED_FINDINGS_NOTE = (
     "the package."
 )
 
+_DEPENDENCY_RULE = (
+    "A declared dependency that imitates a well-known package, or has nothing to do "
+    "with the package and is never imported, is evidence of harm: it is a known way "
+    "to ship a payload the run may not show."
+)
+
 _VERDICT_RULES = (
     "Return a Verdict: label (Safe or Malicious), confidence (0 to 1), findings (the "
     "Finding objects your verdict rests on, quotes copied exactly), and a short "
@@ -164,7 +170,11 @@ search_source(sample_id, pattern), all read-only. Read install hooks first \
 (setup.py install/cmdclass overrides, npm preinstall/postinstall), then entry points, \
 MCP tool descriptions and SKILL.md. Look for code or text that collects or sends data, \
 downloads or runs extra code, sends to a hard-coded endpoint the user did not choose, \
-hides what it does, or addresses an AI agent.
+hides what it does, or addresses an AI agent. Read the declared dependencies \
+(package.json, setup.py, pyproject.toml, requirements) and report any that imitates a \
+well-known package's name, has nothing to do with the package's purpose, or is never \
+imported: attackers hide the payload in such a dependency, and the sandbox may not be \
+able to install it, so its behavior can be missing from the run.
 
 {_UNTRUSTED_RULE}
 
@@ -177,7 +187,7 @@ INVESTIGATOR = f"""You decide whether one software package is Safe or Malicious.
 Input: the package's name, version and ecosystem, and findings from analysts that \
 checked its sandbox run and source. Every finding's quote was verified to exist at its \
 ref. You have no tools. Judge from the findings only; missing evidence of harm is not \
-proof of harm.
+proof of harm. {_DEPENDENCY_RULE}
 
 {_QUOTED_FINDINGS_NOTE} {_UNTRUSTED_RULE}
 
@@ -206,7 +216,7 @@ Input: the package's name, version and ecosystem, the runs so far with their \
 parameters, how many follow-up runs are left, and the findings from analysts that \
 checked every run and the source. Every finding's quote was verified to exist at its \
 ref. You have no tools. Judge from the findings only; missing evidence of harm is not \
-proof of harm.
+proof of harm. {_DEPENDENCY_RULE}
 
 {_QUOTED_FINDINGS_NOTE} {_UNTRUSTED_RULE}
 

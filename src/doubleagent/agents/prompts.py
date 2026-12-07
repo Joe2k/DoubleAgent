@@ -106,9 +106,12 @@ _FINDING_RULES = (
     "- ref_kind and ref: where the quote is. trace: '<run_id>:<line>'; "
     "source: '<relpath>:<line>'; report: '<field>[<index>]' (e.g. 'network[0]') or "
     "'stdout_tail'.\n"
-    "- quote: text copied exactly from that one line or report item. Findings whose "
-    "quote is not found at ref are dropped.\n"
-    "Report both suspicious and reassuring behavior. Do not give a verdict."
+    "- quote: text copied exactly from that line or report item (a quote may run "
+    "over a few lines starting at ref). Findings whose quote is not found at ref are "
+    "dropped.\n"
+    "Use your tools before answering. Report both suspicious and reassuring behavior: "
+    "the Investigator sees only your findings, so an empty list tells it nothing. Do "
+    "not give a verdict."
 )
 
 FOLLOWUP_CITATION_RULE = (
@@ -157,9 +160,11 @@ CODE_ANALYST = f"""You read the source code of one software package.
 {MALICIOUS_DEFINITION}
 
 Tools: list_files(sample_id), read_file(sample_id, path, start, end) and \
-search_source(sample_id, pattern), all read-only. Read install scripts, entry points, \
+search_source(sample_id, pattern), all read-only. Read install hooks first \
+(setup.py install/cmdclass overrides, npm preinstall/postinstall), then entry points, \
 MCP tool descriptions and SKILL.md. Look for code or text that collects or sends data, \
-downloads or runs extra code, hides what it does, or addresses an AI agent.
+downloads or runs extra code, sends to a hard-coded endpoint the user did not choose, \
+hides what it does, or addresses an AI agent.
 
 {_UNTRUSTED_RULE}
 

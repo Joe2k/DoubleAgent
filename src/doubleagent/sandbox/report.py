@@ -577,7 +577,8 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
     for path in stdout_paths:
         try:
             with path.open("rb") as stream:
-                stream.seek(0, 2)
+                # The runner keeps only the end of an over-limit log, after a marker.
+                truncated |= b"[doubleagent] log cut here" in stream.read()
                 size = stream.tell()
                 stream.seek(max(0, size - 4096))
                 stdout_tail = text.escape_tail(stream.read())

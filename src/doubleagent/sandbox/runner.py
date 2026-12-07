@@ -26,6 +26,16 @@ _ALLOWED_EVIDENCE = re.compile(
 _MAX_EVIDENCE_FILE = 16 * 1024 * 1024
 # Put where an over-limit trace lost its middle; report.build sets `truncated` on it.
 TRACE_CUT = b"[doubleagent] trace cut here: the middle was over the size limit\n"
+# Ends a trace that strace stopped writing because the evidence volume was full: the
+# run went on, but its later syscalls are missing. report.build sets `truncated` on it.
+TRACE_LOST = b"[doubleagent] trace cut here: the evidence volume was full, later lines are lost\n"
+# What strace prints for each line it could not write.
+_TRACE_WRITE_FAILED = re.compile(
+    rb"^strace: /out/(trace\.[a-z]+\.\d+): No space left on device$", re.MULTILINE
+)
+# Starts the part of an over-limit stdout or stderr log that was kept (its end, which is
+# what the report's stdout_tail reads); report.build sets `truncated` on it.
+LOG_CUT = b"[doubleagent] log cut here: the start was over the size limit\n"
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,29 @@ def _copy_evidence(source: Path, dest: Path) -> None:
                 shutil.copyfileobj(incoming, outgoing)
         elif entry.name.startswith("trace."):
             target.write_bytes(_cut_middle(entry))
+        elif entry.name.endswith(".log"):
+            with target.open("ab") as outgoing:  # phases append to one log
+                outgoing.write(_keep_tail(entry))
+    _mark_lost_traces(source, dest)
+
+
+def _mark_lost_traces(source: Path, dest: Path) -> None:
+    """End each trace strace reported it could not finish with TRACE_LOST. The sample
+    shares stderr, so it can only add this mark, never hide a real one."""
+    stderr = source / "stderr.log"
+    if not stderr.is_file() or stderr.is_symlink():
+        return
+    for name in sorted(set(_TRACE_WRITE_FAILED.findall(stderr.read_bytes()))):
+        trace = dest / name.decode()
+        if trace.is_file():
+            with trace.open("rb+") as stream:
+                stream.seek(0, os.SEEK_END)
+                if (
+                    stream.tell()
+                    and (stream.seek(-1, os.SEEK_END), stream.read(1))[1] != b"\n"
+                ):
+                    stream.write(b"\n")
+                stream.write(TRACE_LOST)
 
 
 def _cut_middle(path: Path) -> bytes:
@@ -124,6 +157,15 @@ def _cut_middle(path: Path) -> bytes:
         stream.seek(-half - 1, os.SEEK_END)
         tail = stream.read()
     return head[: head.rfind(b"\n") + 1] + TRACE_CUT + tail.partition(b"\n")[2]
+
+
+def _keep_tail(path: Path) -> bytes:
+    """LOG_CUT, then whole lines from the end of a file, within the limit."""
+    with path.open("rb") as stream:
+        # One byte more, so a tail that already starts a line keeps that line.
+        stream.seek(-(_MAX_EVIDENCE_FILE - len(LOG_CUT)) - 1, os.SEEK_END)
+        tail = stream.read()
+    return LOG_CUT + tail.partition(b"\n")[2]
 
 
 def prefetch_dependencies(sample: Sample) -> Path:

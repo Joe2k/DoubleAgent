@@ -508,6 +508,40 @@ def test_oversized_trace_keeps_head_and_tail_and_marks_report(
     assert report.search_trace(raw.dir, "trace cut")
 
 
+def test_trace_cut_short_by_a_full_evidence_volume_is_marked(tmp_path):
+    source, dest = tmp_path / "out", tmp_path / "run"
+    source.mkdir()
+    dest.mkdir()
+    (source / "trace.execute.9").write_bytes(b'9 openat(AT_FDCWD, "/tmp/a", O_RDONLY')
+    (source / "trace.execute.10").write_bytes(b"10 exit_group(0) = ?\n")
+    (source / "stderr.log").write_bytes(
+        b"strace: /out/trace.execute.9: No space left on device\n" * 3
+        + b"strace: /out/trace.execute.404: No space left on device\n"
+    )
+    runner._copy_evidence(source, dest)
+    lost = (dest / "trace.execute.9").read_bytes()
+    assert lost == b'9 openat(AT_FDCWD, "/tmp/a", O_RDONLY\n' + runner.TRACE_LOST
+    assert (dest / "trace.execute.10").read_bytes() == b"10 exit_group(0) = ?\n"
+    assert not (dest / "trace.execute.404").exists()
+    assert report.search_trace(dest, "evidence volume was full")
+
+
+def test_oversized_stdout_keeps_its_end_after_a_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "_MAX_EVIDENCE_FILE", 4096)
+    source, dest = tmp_path / "out", tmp_path / "run"
+    source.mkdir()
+    dest.mkdir()
+    (dest / "stdout.log").write_bytes(b"install phase\n")  # an earlier phase's output
+    written = b"".join(b"line %d\n" % n for n in range(2000)) + b"LAST-LINE\n"
+    (source / "stdout.log").write_bytes(written)
+    runner._copy_evidence(source, dest)
+    kept = (dest / "stdout.log").read_bytes()
+    assert kept.startswith(b"install phase\n" + runner.LOG_CUT)
+    assert kept.endswith(b"LAST-LINE\n") and len(kept) <= 4096 + 14
+    # Only whole lines after the marker.
+    assert set(kept.splitlines()[2:]) <= set(written.splitlines())
+
+
 @pytest.mark.parametrize(
     "key",
     [

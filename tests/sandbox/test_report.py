@@ -120,6 +120,19 @@ def test_injection_text_in_stdout_is_escaped_not_dropped(tmp_path):
     assert fired_rules(report) == ["canary_exfil"]
 
 
+def test_cut_stdout_log_marks_report_truncated(tmp_path):
+    (tmp_path / "stdout.log").write_bytes(b"install output\nlast line\n")
+    assert not report_for(tmp_path).truncated
+    (tmp_path / "stdout.log").write_bytes(
+        b"install output\n"
+        b"[doubleagent] log cut here: the start was over the size limit\n"
+        b"last line\n"
+    )
+    report = report_for(tmp_path)
+    assert report.truncated
+    assert report.stdout_tail.endswith(r"last line\n")
+
+
 def test_only_successful_external_file_write_counts(tmp_path):
     marker = next(iter(CANARY_ENV.values()))
     trace = tmp_path / "trace.12"

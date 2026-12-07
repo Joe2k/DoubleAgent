@@ -10,6 +10,7 @@ from doubleagent.agents.prompts import (
     CODE_ANALYST,
     INVESTIGATOR_WITH_FOLLOWUPS,
     TRACE_ANALYST,
+    InvestigatorChoice,
 )
 from doubleagent.agents.specialists import (
     FOLLOWUP_REFUSED_MESSAGE,
@@ -51,7 +52,8 @@ FOLLOWUP_REPORT_FINDING = {
 
 
 def decision(**fields) -> dict:
-    return {"name": "InvestigatorDecision", "input": {"reason": "r", **fields}}
+    choice = {"reason": "r", "verdict": None, "followup_run": None, **fields}
+    return {"name": "InvestigatorChoice", "input": choice}
 
 
 CLOCK_30 = decision(followup_run={"clock_offset_days": 30})
@@ -208,3 +210,16 @@ def test_followups_live(root: Path, sample_dir: str):
     report = sandbox.run_sample(sample.id, RunParams())
     verdict = asyncio.run(run_with_followups(sample, report, sandbox, Runtime()))
     assert verdict.label in ("Safe", "Malicious")
+
+
+def test_investigator_must_name_both_choices():
+    """Models skip optional fields; a decision with only a reason looped until the
+    request limit."""
+    required = InvestigatorChoice.model_json_schema()["required"]
+    assert {"verdict", "followup_run", "reason"} <= set(required)
+    model = roles(
+        trace=[findings()],
+        code=[findings()],
+        inv=[{"name": "InvestigatorChoice", "input": {"reason": "r"}}, SAFE],
+    )
+    assert run(model, Runtime()).label == "Safe"

@@ -45,6 +45,7 @@ from doubleagent.agents.prompts import (
     INVESTIGATOR_WITH_FOLLOWUPS,
     TRACE_ANALYST,
     Findings,
+    InvestigatorChoice,
     sample_metadata_text,
     source_prompt_extra,
     wrap_untrusted,
@@ -137,7 +138,7 @@ def build_specialists(
         "investigator",
         INVESTIGATOR_WITH_FOLLOWUPS if followups else INVESTIGATOR,
         model_size="large",
-        structured_output_model=InvestigatorDecision if followups else Verdict,
+        structured_output_model=InvestigatorChoice if followups else Verdict,
         model=model,
     )
     analysts = {

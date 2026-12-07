@@ -3,7 +3,9 @@
 A finding is valid when its (non-blank) quote is a substring of the text at its ref:
 - trace `<run_id>:<line>`: that line as `search_trace` returns it; run_id must be a
   run of a reported sample (it starts with `<sha256[:12]>-` of one of the reports'
-  run_ids), so a verdict may cite a follow-up run the caller has no report for.
+  run_ids), so a verdict may cite a follow-up run the caller has no report for. With a
+  shared sandbox cache this includes runs another arm ordered for the same sample;
+  they are still real evidence about it, so they count.
   `search_trace` refuses unknown runs, so made-up ids still fail.
 - source `<relpath>:<line>`: that line as `read_file` returns it.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an

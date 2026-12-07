@@ -85,8 +85,11 @@ def source_prompt_extra(sample: Sample, sandbox: Sandbox) -> str:
             path = min(found, key=lambda p: (p.count("/"), p))  # the shallowest one
             skill_md = wrap_untrusted(sandbox.read_file(sample.id, path))
             return f"\n{path}:\n{skill_md}"
-    except SandboxError:
-        pass
+    except SandboxError as e:
+        # The analyst then judges without the tool descriptions or SKILL.md.
+        log.warning(
+            "could not read the %s source of %s: %s", sample.ecosystem, sample.id, e
+        )
     return ""
 
 

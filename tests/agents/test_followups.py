@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fakes import RoleModel, findings
 
+from doubleagent.agents import specialists
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
     INVESTIGATOR_WITH_FOLLOWUPS,
@@ -163,6 +164,15 @@ def test_missing_decision_raises_invalid_output():
     model = roles(trace=[findings()], code=[findings()], inv=["no", "no", "no"])
     with pytest.raises(InvalidOutput):
         run(model, Runtime())
+
+
+def test_no_decision_error_names_the_decision(monkeypatch):
+    async def nothing(*args):
+        return None
+
+    monkeypatch.setattr(specialists, "_investigate", nothing)
+    with pytest.raises(InvalidOutput, match="no valid InvestigatorDecision"):
+        run(roles([], [], []), Runtime())
 
 
 @pytest.mark.live

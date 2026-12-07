@@ -259,7 +259,7 @@ async def run_with_followups(
     """
     output = await _investigate(sample, report, sandbox, runtime, model, True)
     if not isinstance(output, InvestigatorDecision):
-        raise InvalidOutput("investigator produced no valid Verdict")
+        raise InvalidOutput("investigator produced no valid InvestigatorDecision")
     if output.verdict is None:
         raise InvalidOutput("investigator asked for a follow-up run with none left")
     return output.verdict

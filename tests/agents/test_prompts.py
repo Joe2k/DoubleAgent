@@ -8,6 +8,7 @@ from doubleagent.agents.prompts import (
     source_prompt_extra,
     wrap_untrusted,
 )
+from doubleagent.sandbox.base import SandboxError
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import RunParams, Sample
 
@@ -101,6 +102,16 @@ def test_source_prompt_extra(caplog):
     assert "no SKILL.md in skill sample npm/timebomb-npm" in caplog.text
     package = SKILL.model_copy(update={"ecosystem": "npm"})
     assert source_prompt_extra(package, SANDBOX) == ""
+
+
+def test_source_prompt_extra_logs_sandbox_errors(caplog):
+    class Refusing:
+        def mcp_tool_list(self, sample_id):
+            raise SandboxError("no tools/list recorded")
+
+    server = SKILL.model_copy(update={"id": "mcp/x", "ecosystem": "mcp"})
+    assert source_prompt_extra(server, Refusing()) == ""  # ty: ignore[invalid-argument-type]
+    assert "mcp/x" in caplog.text and "no tools/list recorded" in caplog.text
 
 
 def test_source_prompt_extra_finds_nested_skill_md(tmp_path):

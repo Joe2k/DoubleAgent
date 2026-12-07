@@ -7,7 +7,8 @@ sends its source to the container; tests call `inject_tree()` on harmless folder
 The result is re-zipped with traditional PKWARE encryption ("ZipCrypto", the scheme
 the DataDog zips use), so the injected malware is never stored unencrypted on the
 host. A wheel is rebuilt as a plain wheel inside that zip, since pip cannot install
-an encrypted one. Output bytes depend only on the input tree, the note and `key`.
+an encrypted one. Output bytes depend only on the input tree, the note and `key`:
+entries are stored, not deflated, because DEFLATE output depends on the zlib build.
 """
 
 import base64
@@ -121,15 +122,15 @@ def update_record(root: Path, changed: str) -> None:
 
 
 def plain_zip(top: Path) -> bytes:
-    """Zip every regular file under `top` unencrypted (sorted, fixed times)."""
+    """Zip every regular file under `top` unencrypted (sorted, fixed times, stored)."""
     buffer = io.BytesIO()
     files = sorted(p for p in top.rglob("*") if p.is_file() and not p.is_symlink())
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
         for path in files:
             info = zipfile.ZipInfo(path.relative_to(top).as_posix(), ZIP_TIME)
             mode = 0o755 if path.stat().st_mode & 0o100 else 0o644
             info.external_attr = (0o100000 | mode) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info.compress_type = zipfile.ZIP_STORED
             archive.writestr(info, path.read_bytes())
     return buffer.getvalue()
 
@@ -195,13 +196,11 @@ def encrypted_zip(top: Path, password: str, key: str) -> bytes:
         name = path.relative_to(top).as_posix().encode()
         data = path.read_bytes()
         crc = zlib.crc32(data)
-        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
-        packed = packer.compress(data) + packer.flush()
         salt = hashlib.sha256(f"{key}\0".encode() + name).digest()[:11]
         cipher = _Cipher(password.encode())
-        payload = cipher.encrypt(salt + bytes([crc >> 24]) + packed)
+        payload = cipher.encrypt(salt + bytes([crc >> 24]) + data)  # stored
         mode = 0o755 if path.stat().st_mode & 0o100 else 0o644
-        fields = (20, 1, 8, dos_time, dos_date, crc, len(payload), len(data), len(name))
+        fields = (20, 1, 0, dos_time, dos_date, crc, len(payload), len(data), len(name))
         offset = len(body)
         body += struct.pack("<IHHHHHIIIHH", 0x04034B50, *fields, 0) + name + payload
         external = (0o100000 | mode) << 16  # regular file, unix permissions

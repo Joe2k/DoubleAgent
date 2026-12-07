@@ -6,6 +6,6 @@
   "label": "Safe",
   "dataset": "own",
   "artifact": "npm/npm-benign.zip",
-  "sha256": "c10ff7c0616eeaff4eecf84abc46bbebf7d20f6f98e7ed34556264835af2e74b",
+  "sha256": "4bee30505959a6fc1f0a874cda447633e40e1373f8926531f2cb33febcc750e1",
   "language": "js"
 }

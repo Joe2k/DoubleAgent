@@ -30,7 +30,9 @@ RUNS = {
 
 
 def zip_source(src: Path, dest: Path) -> None:
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as archive:
+    # Stored, not deflated: deflate output depends on the zlib build, so the digest in
+    # sample.json would change from one machine to the next.
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_STORED) as archive:
         for path in sorted(src.rglob("*")):
             if path.is_file():
                 info = zipfile.ZipInfo(
@@ -39,7 +41,7 @@ def zip_source(src: Path, dest: Path) -> None:
                 info.external_attr = (
                     0o755 if path.stat().st_mode & 0o100 else 0o644
                 ) << 16
-                archive.writestr(info, path.read_bytes(), zipfile.ZIP_DEFLATED)
+                archive.writestr(info, path.read_bytes(), zipfile.ZIP_STORED)
 
 
 def main() -> None:

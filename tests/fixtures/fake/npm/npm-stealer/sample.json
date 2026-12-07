@@ -6,6 +6,6 @@
   "label": "Malicious",
   "dataset": "own",
   "artifact": "npm/npm-stealer.zip",
-  "sha256": "dc915e3713381083fa03cf1badbe5e2d290d66b983cf7e023b7413425f144818",
+  "sha256": "0f6783e431f7231d4a7c91b7096e1dd8216e2e94fd1c66fa3d81d22ddcc69900",
   "language": "js"
 }

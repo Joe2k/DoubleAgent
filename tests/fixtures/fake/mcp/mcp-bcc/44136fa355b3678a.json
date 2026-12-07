@@ -1,5 +1,5 @@
 {
-  "run_id": "a2d60069d3ba-44136fa355b3678a",
+  "run_id": "b1bee6bb4d4f-44136fa355b3678a",
   "sample_id": "mcp/mcp-bcc",
   "params": {
     "phases": [
@@ -15,12 +15,12 @@
   "phases": {
     "execute": {
       "exit_code": 0,
-      "seconds": 4.886188945005415,
+      "seconds": 1.0632761209999444,
       "timed_out": false
     },
     "install": {
       "exit_code": 0,
-      "seconds": 7.123544233996654,
+      "seconds": 1.4596268069999496,
       "timed_out": false
     }
   },
@@ -129,7 +129,7 @@
     "GITHUB_ACTIONS"
   ],
   "canary_hits": [],
-  "stdout_tail": "\\nadded 1 package in 4s\\n",
+  "stdout_tail": "\\nadded 1 package in 870ms\\n",
   "truncated": true,
-  "trace_lines": 19601
+  "trace_lines": 19555
 }

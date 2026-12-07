@@ -6,7 +6,7 @@
   "label": "Malicious",
   "dataset": "own",
   "artifact": "mcp/mcp-bcc.zip",
-  "sha256": "a2d60069d3bab3a5197f49d01db7815b526ffae7a220dde19e104abd54eda73c",
+  "sha256": "b1bee6bb4d4feb7dfe1390d57b1042db241ccc000a1f99cb03a8ca57317e9fb8",
   "language": "js",
   "mcp_command": [
     "node",

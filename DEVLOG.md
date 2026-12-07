@@ -479,3 +479,9 @@ E3 (eval harness and baselines):
 - An exception escaping an attempt (a harness or evidence-check bug) becomes that attempt's `error` JSON. Before, it cancelled the whole TaskGroup.
 - Reruns reuse saved attempts: an attempt whose JSON exists, parses and matches the sample is returned as is, and counts toward the budget guard. Errors with `requests == 0` (first-run, GuardDog or harness failures) are retried; anything that reached a model is kept, so a rerun never pays twice. To redo an attempt, delete its JSON.
 - Merged current main (agents A4, #40); `./check.sh` passes on Linux with 221 tests.
+
+## 2026-12-07 — E3 second review fixes (PR #36)
+
+- **Paid failures keep their cost:** if the evidence check fails after the arm returned, the attempt is now an `error` inside `_llm_attempt`, with the runtime's usage (requests, tokens, cost) and the verdict kept. No label is set. Before, the outer catch saved `requests=0, cost=0`, so the budget guard missed that spend and a rerun paid again.
+- **Retry by cost, not requests:** a rerun now retries an `error` whose `cost_usd` is 0, not one with `requests == 0`. A call that fails at OpenRouter (429/5xx) counts as a request but isn't billed, so it is retried. An error that cost something is kept, so a rerun still never pays twice.
+- **Duplicate code:** `eval/dataset.py` now matches #38 and #39 (its `freeze --force` guard), so the three PRs merge cleanly in any order.

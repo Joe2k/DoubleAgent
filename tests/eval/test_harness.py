@@ -241,7 +241,7 @@ def test_test_split_requires_freeze(tmp_path):
         run_test_split()
     assert sandbox.first_runs == [] and arm.calls == []
 
-    dataset.freeze("test", manifest_dir)
+    dataset.freeze("test", manifest_dir, force=True)  # re-freezing a new digest
     assert len(run_test_split()) == 3
 
 
@@ -399,6 +399,23 @@ def test_unexpected_exception_is_an_error_and_the_rest_go_on(tmp_path):
     assert Attempt.model_validate_json(path.read_text()) == failed[0]
 
 
+def test_failure_after_the_model_keeps_its_cost(tmp_path):
+    def broken(findings, sandbox, reports):
+        raise RuntimeError("evidence check bug")
+
+    attempts = run(
+        tmp_path,
+        ["pipeline"],
+        {"pipeline": Answers()},
+        validate_findings=broken,
+        make_runtime=CostsOneDollar,
+    )
+    assert {(a.outcome, a.cost_usd, a.label_final) for a in attempts} == {
+        ("error", 1.0, None)
+    }
+    assert all(a.verdict is not None for a in attempts)  # kept for inspection
+
+
 def test_rerun_keeps_saved_attempts_and_retries_free_errors(tmp_path):
     manifest_dir = write_manifest(tmp_path)
     arms = ["rules_only", "pipeline"]
@@ -409,24 +426,41 @@ def test_rerun_keeps_saved_attempts_and_retries_free_errors(tmp_path):
         sandbox=CountingSandbox(fail=(BENIGN,)),
         manifest_dir=manifest_dir,
     )
-    # An error that reached the model (it cost something) is kept on rerun.
+    # An error that cost something is kept on rerun.
+    pipeline = by_sample([a for a in first if a.arm == "pipeline"])
     paid = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", BCC, 0)
-    paid_error = by_sample([a for a in first if a.arm == "pipeline"])[BCC].model_copy(
-        update={"outcome": "error", "requests": 2, "error": "BudgetExhausted"}
+    paid_error = pipeline[BCC].model_copy(
+        update={
+            "outcome": "error",
+            "requests": 2,
+            "cost_usd": 0.5,
+            "error": "BudgetExhausted",
+        }
     )
     paid.write_text(paid_error.model_dump_json())
+    # A call that failed at OpenRouter counts as a request but cost nothing: retried.
+    unbilled = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", STEALER, 0)
+    unbilled.write_text(
+        pipeline[STEALER]
+        .model_copy(update={"outcome": "error", "requests": 1, "error": "HTTP 429"})
+        .model_dump_json()
+    )
 
     sandbox, arm = CountingSandbox(), Answers()
     again = run(
         tmp_path, arms, {"pipeline": arm}, sandbox=sandbox, manifest_dir=manifest_dir
     )
-    assert sandbox.first_runs == [BENIGN]  # only the failed sample runs again
-    assert arm.calls == [BENIGN]
+    assert sorted(sandbox.first_runs) == sorted([BENIGN, STEALER])
+    assert sorted(arm.calls) == sorted([BENIGN, STEALER])
     # rules_only says Safe (correct); the stub arm always says Malicious.
     assert [a.outcome for a in again if a.sample_id == BENIGN] == [
         "correct",
         "incorrect",
     ]
     assert by_sample([a for a in again if a.arm == "pipeline"])[BCC] == paid_error
-    kept = [a for a in again if a.sample_id == STEALER]
-    assert kept == [a for a in first if a.sample_id == STEALER]
+    retried = by_sample([a for a in again if a.arm == "pipeline"])[STEALER]
+    assert retried.error is None and retried.outcome == "correct"
+    kept = [a for a in again if a.sample_id == STEALER and a.arm == "rules_only"]
+    assert kept == [
+        a for a in first if a.sample_id == STEALER and a.arm == "rules_only"
+    ]

@@ -25,10 +25,21 @@ def load(split: str, manifest_dir: Path = MANIFEST_DIR) -> Manifest:
     return manifest
 
 
-def freeze(split: str = "test", manifest_dir: Path = MANIFEST_DIR) -> str:
-    """Record the split's current digest in FROZEN and return it."""
+def freeze(
+    split: str = "test", manifest_dir: Path = MANIFEST_DIR, *, force: bool = False
+) -> str:
+    """Record the split's current digest in FROZEN and return it.
+
+    A split frozen with another digest stays as it is unless `force` is set, so an
+    edited manifest is not re-frozen by accident.
+    """
     digest = load(split, manifest_dir).digest()
     frozen = _read_frozen(manifest_dir)
+    if frozen.get(split, digest) != digest and not force:
+        raise ValueError(
+            f"{split} is already frozen at {frozen[split][:12]}; "
+            "use --force to freeze the new digest"
+        )
     frozen[split] = digest
     lines = [f"{s} {d}\n" for s, d in sorted(frozen.items())]
     (manifest_dir / FROZEN_FILE).write_text("".join(lines))

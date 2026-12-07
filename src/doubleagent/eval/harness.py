@@ -13,8 +13,10 @@
   each LLM attempt and stops starting new ones once that passes the budget. The free
   baselines keep running.
 - An unexpected exception in one attempt becomes that attempt's `error`; the others go
-  on. A rerun reuses every attempt whose JSON is already there, except errors that
-  made no model request (sandbox, GuardDog or harness failures), which are retried.
+  on. One after the arm returned (the evidence check) keeps the attempt's model usage.
+  A rerun reuses every attempt whose JSON is already there, except errors that cost
+  nothing (sandbox, GuardDog or harness failures, calls that failed at OpenRouter),
+  which are retried.
 
 Run with PYTHONHASHSEED=0 in the environment when Python starts (Graph join order).
 """
@@ -230,8 +232,10 @@ async def run(
 def _saved(path: Path, sample: Sample) -> Attempt | None:
     """The attempt already saved at `path`, if a rerun should keep it.
 
-    An error with no model request is retried, so is a file that does not parse or
-    belongs to a sample that changed since.
+    An error that cost nothing is retried (sandbox, GuardDog or harness failures, and
+    model calls that failed at OpenRouter, which count as requests but are not
+    billed); so is a file that does not parse or belongs to a sample that changed
+    since. An error that cost something is kept, so a rerun never pays twice.
     """
     try:
         attempt = Attempt.model_validate_json(path.read_text())
@@ -239,7 +243,7 @@ def _saved(path: Path, sample: Sample) -> Attempt | None:
         return None
     if attempt.sample_id != sample.id or attempt.label_true != sample.label:
         return None
-    if attempt.outcome == "error" and attempt.requests == 0:
+    if attempt.outcome == "error" and attempt.cost_usd == 0:
         return None
     return attempt
 
@@ -330,22 +334,27 @@ async def _llm_attempt(
             outcome, error = "invalid", str(e)
         except Exception as e:  # noqa: BLE001 -- BudgetExhausted or a bug: outcome error
             outcome, error = "error", f"{type(e).__name__}: {e}"
-    usage = runtime.usage()
     label_raw = label_final = None
     findings_total = findings_valid = 0
     if not isinstance(verdict, Verdict):
         verdict = None
         error = error or "arm returned no Verdict"
     else:
-        label_raw = verdict.label
-        forced = baselines.forces_malicious(first.rules_fired)
-        label_final = "Malicious" if forced else label_raw
-        outcome = _score(sample.label, label_final)
-        # Same check for every arm, while the sandbox that ran any follow-ups is open.
-        valid, _ = await asyncio.to_thread(
-            plan.validate_findings, verdict.findings, plan.sandbox, [first.report]
-        )
-        findings_total, findings_valid = len(verdict.findings), len(valid)
+        try:
+            # Same check for every arm, while the sandbox that ran any follow-ups is
+            # open.
+            valid, _ = await asyncio.to_thread(
+                plan.validate_findings, verdict.findings, plan.sandbox, [first.report]
+            )
+        except Exception as e:  # noqa: BLE001 -- keep the paid usage; no label
+            outcome, error = "error", f"{type(e).__name__}: {e}"
+        else:
+            label_raw = verdict.label
+            forced = baselines.forces_malicious(first.rules_fired)
+            label_final = "Malicious" if forced else label_raw
+            outcome = _score(sample.label, label_final)
+            findings_total, findings_valid = len(verdict.findings), len(valid)
+    usage = runtime.usage()  # after validation: the model was paid either way
     return Attempt(
         sample_id=sample.id,
         arm=arm,

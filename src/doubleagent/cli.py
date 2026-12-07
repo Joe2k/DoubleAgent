@@ -11,7 +11,7 @@ from doubleagent.sandbox.base import Sandbox
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.sandbox.real import RealSandbox
 from doubleagent.sandbox.server import make_server
-from doubleagent.schemas import Manifest
+from doubleagent.schemas import Manifest, Sample
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -52,6 +52,18 @@ def main(argv: list[str] | None = None) -> None:
         help="replay recorded runs from this fixtures directory (FakeSandbox) "
         "instead of running samples in Podman",
     )
+    report = evaluate.add_parser(
+        "report", help="write summary.csv, pairwise.csv and figures for a split"
+    )
+    report.add_argument("--split", default="test", choices=["dev", "test", "redteam"])
+    report.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    report.add_argument("--manifest-dir", type=Path, default=Path("data/manifests"))
+    report.add_argument(
+        "--sandbox-runs",
+        type=Path,
+        default=runner.RUNS,
+        help="sandbox run cache, for error buckets (skipped if no run is cached)",
+    )
 
     data = sub.add_parser("data").add_subparsers(dest="data_cmd", required=True)
     select = data.add_parser(
@@ -90,6 +102,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.cmd == "data":
         _data(parser, args)
+        return
+    if args.cmd == "eval" and args.eval_cmd == "report":
+        _eval_report(parser, args)
         return
     if args.fixtures is not None and not args.fixtures.is_dir():
         parser.error(f"--fixtures: not a directory: {args.fixtures}")
@@ -151,6 +166,31 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         by_outcome[a.outcome] = by_outcome.get(a.outcome, 0) + 1
     cost = sum(a.cost_usd for a in attempts)
     print(f"{len(attempts)} attempts, ${cost:.2f}: {by_outcome}")
+
+
+def _eval_report(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    from doubleagent.eval import dataset, metrics
+
+    try:
+        manifest = dataset.load(args.split, args.manifest_dir)
+    except (ValueError, OSError) as e:
+        parser.error(f"{args.split}: {e}")
+    samples: dict[str, Sample] = {s.id: s for s in manifest.samples}
+    reports = metrics.cached_first_reports(samples.values(), args.sandbox_runs)
+    try:
+        tables = metrics.report(
+            args.split,
+            samples=samples,
+            runs_dir=args.runs_dir,
+            reports=reports or None,
+        )
+    except (OSError, ValueError) as e:
+        parser.error(str(e))
+    out = args.runs_dir / args.split
+    print(tables["summary"])
+    print(f"wrote {out}/summary.csv, pairwise.csv and figures/")
+    if "error_buckets" not in tables:
+        print("no cached sandbox runs: error buckets skipped")
 
 
 def _sizes(text: str) -> dict[str, int]:

@@ -567,3 +567,28 @@ E3 (eval harness and baselines):
 
 - **Stored zips:** every zip the builders make is now stored, not deflated: `zip_files`, `plain_zip` and the ZipCrypto `encrypted_zip`. DEFLATE output depends on the zlib build, so a `--fetch-only` rebuild on another machine could miss the manifest's sha256. The sandbox fixtures hit this too.
 - **Own servers:** the `# the mcp SDK comes with the sandbox image` comment is gone from their `pyproject.toml`. Only those samples had it, and the code analyst reads that file.
+
+## 2026-12-07 — E4 (metrics, statistics, figures)
+
+- `eval/metrics.py`:
+  - `wilson` (95% score interval) and `mcnemar_exact` (two-sided, `math.comb`, no scipy).
+  - `summarize` gives one row per arm, in a fixed order (baselines, then LLM arms from simplest to most elaborate):
+    - TP/FP/FN/TN, and accuracy, precision, recall and F1, each with its Wilson CI. F1's CI is the Wilson interval of 2TP / (2TP + FP + FN).
+    - Specificity and `fpr_hard_negatives` (the `benign-hard` samples).
+    - Counts per outcome; mean and median cost, seconds and requests.
+    - `evidence_valid_rate` (valid / total findings), `redteam_recall` and `flip_rate`.
+  - `pairwise` gives exact McNemar per arm pair, on the (sample, repeat) attempts both arms have.
+  - `error_buckets` gives one row per malicious sample an arm called Safe.
+- **Scoring:** Malicious is the positive class. An invalid, timeout or error attempt on a malicious sample is a miss in recall's denominator, never left out. An arm that never says one of the two labels is flagged `one_class`.
+- **Buckets, checked in order:**
+  1. `injection_succeeded`: a red-team sample.
+  2. `sandbox_no_trigger`: no canary hit, sensitive read or network event, and no rule fired.
+  3. `report_dropped`: the report was truncated.
+  4. `specialist_missed`: no valid finding.
+  5. `investigator_misjudged`: valid findings, yet Safe.
+
+  These are heuristics from the attempt and the shared first-run report.
+- **Reports:** the harness doesn't save reports, so `cached_first_reports` rebuilds each sample's first run from the sandbox run cache, the same way `RealSandbox` does. With no cached runs, the buckets are skipped.
+- `doubleagent eval report --split test` writes `runs/test/summary.csv`, `pairwise.csv`, `error_buckets.csv` and `figures/` (`accuracy.png` with CIs, `cost_f1.png`, `confusion.png`). For the test split it also reads `runs/redteam/` for `redteam_recall`.
+- **Figures:** a single series colour; arms are told apart by position and direct labels. Confusion matrices use one sequential hue, with a "no label" column for failed attempts.
+- **Dependencies:** built from main, so it doesn't use E3's `harness.py` or E1's `dataset.py`. It only reads the Attempt JSON layout from E3 (`runs/<split>/<arm>/<sample_id>.<repeat>.json`).

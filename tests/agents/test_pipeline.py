@@ -135,3 +135,12 @@ def test_pipeline_live(sample_dir: str):
     report = sandbox.run_sample(sample.id, RunParams())
     verdict = asyncio.run(run_pipeline(sample, report, sandbox, Runtime()))
     assert verdict.label in ("Safe", "Malicious")
+
+
+def test_pipeline_investigator_that_never_answers_stops_quickly():
+    bad = {"name": "Verdict", "input": {"label": "Malicious"}}  # fails validation
+    model = RecordingModel([{"name": "Findings", "input": FINDINGS}] + [bad] * 40)
+    runtime = Runtime()
+    with pytest.raises(InvalidOutput):
+        run(model, runtime)
+    assert runtime.usage().requests <= 1 + 3  # the Log Reader, then 3 at most

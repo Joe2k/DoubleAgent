@@ -98,6 +98,8 @@ def test_multi_line_source_quote_starting_at_ref_passes():
     good = finding("source", "index.js:12", "try {\nout[creds] = fs.readFileSync(creds")
     bad = finding("source", "index.js:12", "try {\nout[creds] = fetch(creds")
     assert check(good, bad) == ([good], 1)
+    reversed_range = finding("source", "index.js:12-10", good.quote)
+    assert check(reversed_range) == ([], 1)
 
 
 def test_a_quote_ending_in_a_newline_passes():
@@ -161,3 +163,17 @@ def test_the_sandbox_cut_marker_is_not_file_text(tmp_path):
         finding("source", "long.js:1", "xxxx\nnext();"),
     ]
     assert validate_findings([shown, *fake], sandbox, [report]) == ([shown], 4)
+
+
+def test_the_sample_id_is_not_evidence():
+    assert check(finding("report", "sample_id", REPORT.sample_id)) == ([], 1)
+
+
+def test_a_one_line_quote_may_sit_anywhere_in_a_range():
+    inside = finding("source", "index.js:2-6", "require('fs')")  # line 4
+    outside = finding("source", "index.js:5-9", "require('fs')")
+    reversed_range = finding("source", "index.js:6-2", "require('fs')")
+    trace = finding(
+        "trace", f"{RUN}:{UPLOAD_LINE - 2}-{UPLOAD_LINE}", "Host: collector.example"
+    )
+    assert check(inside, outside, reversed_range, trace) == ([inside, trace], 2)

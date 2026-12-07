@@ -13,10 +13,13 @@ from doubleagent.agents.prompts import Findings
 from doubleagent.runtime import InvalidOutput
 from doubleagent.schemas import Finding
 
-# Model calls in which an analyst's tool calls run; it answers on the next one. A
-# refused tool call and Strands forcing a missed structured output add one each; the
-# hard limit of ANALYST_TURNS + 3 requests leaves one more to spare.
+# Model calls in which an analyst's tool calls run; it answers on the next one.
 ANALYST_TURNS = 6
+# An analyst's hard request limit: its tool turns, a refused tool call, its answer,
+# Strands forcing a missed structured output, and one retry after a failed validation.
+ANALYST_REQUESTS = ANALYST_TURNS + 4
+# The Investigator's: an answer, a forced structured output, one retry.
+INVESTIGATOR_REQUESTS = 3
 
 # Quotes are package text; the Investigator sees at most this much of each. A prefix of
 # a valid quote is still valid.
@@ -48,7 +51,7 @@ class OwnInputNode:
 def run_analyst(agent: Agent, prompt: str) -> Awaitable[AgentResult]:
     """Run an analyst built with tools limited to ANALYST_TURNS; past its request
     bound it stops without Findings (InvalidOutput downstream)."""
-    return agent.invoke_async(prompt, limits={"turns": ANALYST_TURNS + 3})
+    return agent.invoke_async(prompt, limits={"turns": ANALYST_REQUESTS})
 
 
 def text_result(text: str) -> AgentResult:

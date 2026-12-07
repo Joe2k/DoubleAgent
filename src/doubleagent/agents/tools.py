@@ -22,8 +22,8 @@ from doubleagent.sandbox.base import Sandbox
 from doubleagent.sandbox.server import make_server
 
 FOLLOWUP_LIMIT_MESSAGE = "follow-up run limit reached"
-LAST_TOOL_TURN_NOTE = "[That was your last turn with tools. Return your findings now.]"
-TOOL_TURNS_USED_UP = "No tool turns left: call no more tools, return your findings now."
+LAST_TOOL_TURN_NOTE = "[That was your last turn with tools. Give your answer now.]"
+TOOL_TURNS_USED_UP = "No tool turns left: call no more tools, give your answer now."
 
 
 def sandbox_client(sandbox: Sandbox) -> MCPClient:
@@ -62,10 +62,12 @@ def _model_calls(agent: Any) -> int:
     return len(invocation.cycles) if invocation else 0
 
 
-def followup_run_tool(client: MCPClient, runtime: Runtime) -> MCPAgentTool:
+def followup_run_tool(
+    client: MCPClient, runtime: Runtime, turn_limit: int | None = None
+) -> MCPAgentTool:
     """The server's `run_sample`, counted against `runtime.followup_run_limit`."""
     [run_sample] = _server_tools(client, ["run_sample"])
-    return FollowupRunTool(run_sample.mcp_tool, client, runtime)
+    return FollowupRunTool(run_sample.mcp_tool, client, runtime, turn_limit)
 
 
 class UntrustedResultTool(MCPAgentTool):
@@ -121,8 +123,14 @@ class FollowupRunTool(UntrustedResultTool):
     `reserve_followup_run`, which would end the whole verdict.
     """
 
-    def __init__(self, mcp_tool: Tool, client: MCPClient, runtime: Runtime) -> None:
-        super().__init__(mcp_tool, client)
+    def __init__(
+        self,
+        mcp_tool: Tool,
+        client: MCPClient,
+        runtime: Runtime,
+        turn_limit: int | None = None,
+    ) -> None:
+        super().__init__(mcp_tool, client, turn_limit)
         self.runtime = runtime
 
     async def stream(
@@ -130,6 +138,10 @@ class FollowupRunTool(UntrustedResultTool):
     ) -> ToolGenerator:
         if self.runtime.usage().followup_runs >= self.runtime.followup_run_limit:
             yield _error_result(tool_use, FOLLOWUP_LIMIT_MESSAGE)
+            return
+        turn = _model_calls(invocation_state.get("agent"))
+        if self.turn_limit is not None and turn > self.turn_limit:
+            yield _error_result(tool_use, TOOL_TURNS_USED_UP)  # before claiming a run
             return
         self.runtime.reserve_followup_run()
         async for event in super().stream(tool_use, invocation_state, **kwargs):

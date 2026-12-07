@@ -8,8 +8,9 @@ A finding is valid when its (non-blank) quote is a substring of the text at its 
   they are still real evidence about it, so they count.
   `search_trace` refuses unknown runs, so made-up ids still fail.
 - source `<relpath>:<line>`: that line as `read_file` returns it (without its cut
-  marker). A line range (`:13-14`) on either kind counts from its first line. A quote of several
-  lines must start on that line; their indentation is not compared.
+  marker). A quote of several lines must start on that line; their indentation is not
+  compared. With a line range (`:13-14`, at most MAX_RANGE_LINES) on either kind, a
+  one-line quote may be on any line of it; a longer one starts on its first line.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
   object item (e.g. a `NetworkEvent`) as its JSON, any of its string fields, or any
   list-of-string field joined with spaces (a process's argv as a command line).
@@ -23,8 +24,19 @@ from pydantic import BaseModel
 from doubleagent.sandbox.base import MAX_PATTERN_CHARS, Sandbox, SandboxError
 from doubleagent.schemas import BehaviorReport, Finding
 
-# A range (`index.js:13-14`) is checked from its first line; small models cite them.
-_LINE_REF = re.compile(r"(.+):([1-9][0-9]*)(?:-[0-9]+)?")
+# Small models cite ranges (`index.js:13-14`): a one-line quote may be on any line of
+# one, a longer quote starts on its first line.
+_LINE_REF = re.compile(r"(.+):([1-9][0-9]*)(?:-([1-9][0-9]*))?")
+MAX_RANGE_LINES = 50
+
+
+def _lines(m: re.Match) -> range:
+    """The lines a ref names: one, or its range (empty when reversed or too long)."""
+    first = int(m[2])
+    last = int(m[3]) if m[3] else first
+    return range(first, last + 1) if last - first < MAX_RANGE_LINES else range(0)
+
+
 _REPORT_REF = re.compile(r"([a-z_]+)(?:\[([0-9]+)\])?")
 
 
@@ -57,12 +69,15 @@ def _in_trace(f: Finding, sandbox: Sandbox, sample_prefixes: tuple[str, ...]) ->
     m = _LINE_REF.fullmatch(f.ref)
     if not m or not m[1].startswith(sample_prefixes):
         return False
-    run_id, line = m[1], m[2]
+    run_id = m[1]
     # ponytail: search returns at most MAX_SEARCH_RESULTS lines, so a quote prefix that
     # matches 50+ earlier lines drops a true finding; add a by-line trace read if seen.
     hits = sandbox.search_trace(run_id, _escaped_prefix(f.quote))
-    prefix = f"{run_id}:{line}: "
-    return any(h.startswith(prefix) and f.quote in h[len(prefix) :] for h in hits)
+    for line in _lines(m):
+        prefix = f"{run_id}:{line}: "
+        if any(h.startswith(prefix) and f.quote in h[len(prefix) :] for h in hits):
+            return True
+    return False
 
 
 def _escaped_prefix(quote: str) -> str:
@@ -80,15 +95,17 @@ def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
     m = _LINE_REF.fullmatch(f.ref)
     if not m:
         return False
-    path, line = m[1], int(m[2])
+    path, line, lines = m[1], int(m[2]), _lines(m)
     whole = f.quote.rstrip("\n")  # a copied line often keeps its newline
     quote_lines = whole.split("\n")
+    if not lines:
+        return False
     if len(quote_lines) == 1:
         for sample_id in sample_ids:
-            first = sandbox.read_file(sample_id, path, line, line).split("\n", 1)[0]
-            shown, _ = _uncut(first.removeprefix(f"{line}: "))
-            if whole in shown:
-                return True
+            listed = sandbox.read_file(sample_id, path, lines[0], lines[-1]).split("\n")
+            for n, got in zip(lines, listed, strict=False):
+                if whole in _uncut(got.removeprefix(f"{n}: "))[0]:
+                    return True
         return False
     # A multi-line quote starts at `line`; indentation is not compared.
     end = line + len(quote_lines) - 1
@@ -125,7 +142,8 @@ def _starts_on_first_line(quote: str, text: str) -> bool:
 
 def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
     m = _REPORT_REF.fullmatch(f.ref)
-    if not m or m[1] not in BehaviorReport.model_fields:
+    # sample_id is the package's name, not behavior; quoting it could carry the id.
+    if not m or m[1] not in BehaviorReport.model_fields or m[1] == "sample_id":
         return False
     field, index = m[1], m[2]
     for report in reports:

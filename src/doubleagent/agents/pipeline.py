@@ -14,6 +14,7 @@ from strands.types.exceptions import StructuredOutputException
 
 from doubleagent.agents.graph import (
     ANALYST_TURNS,
+    INVESTIGATOR_REQUESTS,
     OwnInputNode,
     analyst_findings,
     cut_quotes,
@@ -67,15 +68,25 @@ async def run_pipeline(
             model=model,
         )
 
+        log_findings = ""
+
+        async def decide() -> AgentResult:
+            return await investigator.invoke_async(
+                f"{sample_metadata_text(sample, report)}\n{log_findings}",
+                limits={"turns": INVESTIGATOR_REQUESTS},
+            )
+
         async def read_log() -> AgentResult:
             found = analyst_findings(await run_analyst(log_reader, log_reader_prompt))
             found = without_sample_id(found, sample.id)
             findings_json = Findings(findings=cut_quotes(found)).model_dump_json()
-            return text_result(f"Log Reader findings:\n{wrap_untrusted(findings_json)}")
+            nonlocal log_findings
+            log_findings = f"Log Reader findings:\n{wrap_untrusted(findings_json)}"
+            return text_result(log_findings)
 
         builder = GraphBuilder()
         builder.add_node(OwnInputNode(read_log), "log_reader")
-        builder.add_node(investigator, "investigator")
+        builder.add_node(OwnInputNode(decide), "investigator")
         builder.add_edge("log_reader", "investigator")
         builder.set_entry_point("log_reader")
         graph = builder.build()

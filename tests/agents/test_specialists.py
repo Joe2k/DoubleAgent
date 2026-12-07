@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fakes import RoleModel, default_run_id, findings, upload_line
 
-from doubleagent.agents.graph import ANALYST_TURNS
+from doubleagent.agents.graph import ANALYST_REQUESTS, ANALYST_TURNS
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
     INVESTIGATOR,
@@ -239,7 +239,7 @@ def test_an_analyst_that_never_answers_stops_without_using_the_budget():
     runtime = Runtime()
     with pytest.raises(InvalidOutput):
         run(model, runtime=runtime)
-    assert len(model.calls[TRACE_ANALYST]) == ANALYST_TURNS + 3
+    assert len(model.calls[TRACE_ANALYST]) == ANALYST_REQUESTS
 
 
 def test_claims_never_name_the_sample_to_the_investigator():

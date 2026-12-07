@@ -6,6 +6,7 @@ import pytest
 from fakes import RoleModel, findings
 
 from doubleagent.agents import specialists
+from doubleagent.agents.graph import INVESTIGATOR_REQUESTS
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
     INVESTIGATOR_WITH_FOLLOWUPS,
@@ -13,7 +14,6 @@ from doubleagent.agents.prompts import (
     InvestigatorChoice,
 )
 from doubleagent.agents.specialists import (
-    FOLLOWUP_REFUSED_MESSAGE,
     FOLLOWUP_ROUND_REQUESTS,
     run_with_followups,
 )
@@ -68,6 +68,10 @@ MALICIOUS = decision(
 SAFE = decision(
     verdict={"label": "Safe", "confidence": 0.6, "findings": [], "explanation": "-"}
 )
+# With no follow-up runs left the Investigator answers with a plain Verdict.
+FINAL_SAFE = {"name": "Verdict", "input": SAFE["input"]["verdict"]}
+# Requests for two follow-up rounds after a small first one.
+ROOMY = 3 + 2 * FOLLOWUP_ROUND_REQUESTS + 3
 
 
 def roles(trace: list, code: list, inv: list) -> RoleModel:
@@ -91,7 +95,8 @@ def test_timebomb_followup_flips_to_malicious():
     assert verdict.label == "Malicious"
     assert runtime.usage().followup_runs == 1
     first, second = model.calls[INVESTIGATOR_WITH_FOLLOWUPS]
-    assert "Follow-up runs left: 2" in first
+    # Few requests used: the request limit still allows one more round.
+    assert "Follow-up runs left: 1" in first
     assert "Follow-up runs left: 1" in second
     assert "posts the fake AWS credentials" in second
     assert SAMPLE.id not in first + second  # sample ids may name the label
@@ -128,40 +133,42 @@ def test_followup_findings_pass_evidence_check():
 
 
 def test_followup_cap_enforced_in_code():
-    """A third request is refused like a failed run; the Investigator then decides."""
+    """After the last allowed run the Investigator can only return a Verdict."""
     model = roles(
-        trace=[findings()] * 3, code=[findings()], inv=[CLOCK_30] * 3 + [SAFE]
+        trace=[findings()] * 3, code=[findings()], inv=[CLOCK_30] * 2 + [FINAL_SAFE]
     )
-    runtime = Runtime()
+    runtime = Runtime(request_limit=ROOMY)
     verdict = run(model, runtime)
     assert verdict.label == "Safe"
     assert runtime.usage().followup_runs == 2
-    assert len(model.calls[TRACE_ANALYST]) == 3  # first run + 2 follow-ups, no 4th
-    *_, refused = model.calls[INVESTIGATOR_WITH_FOLLOWUPS]
-    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 4
-    assert FOLLOWUP_REFUSED_MESSAGE in refused
-    assert "Follow-up runs left: 0" in refused
+    assert len(model.calls[TRACE_ANALYST]) == 3  # first run + 2 follow-ups
+    *_, last = model.calls[INVESTIGATOR_WITH_FOLLOWUPS]
+    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 3
+    assert "Follow-up runs left: 0" in last
 
 
 def test_no_followup_without_requests_for_its_round():
     """The Investigator must still be able to answer after the round a run starts."""
-    model = roles(trace=[findings()], code=[findings()], inv=[CLOCK_30, SAFE])
-    # round one takes 3 requests; one fewer than a follow-up round is left
-    runtime = Runtime(request_limit=3 + FOLLOWUP_ROUND_REQUESTS - 1)
+    model = roles(trace=[findings()], code=[findings()], inv=[FINAL_SAFE])
+    # The analysts take 2 requests; with the Investigator's own 3 reserved, one fewer
+    # than a follow-up round is left.
+    runtime = Runtime(
+        request_limit=2 + INVESTIGATOR_REQUESTS + FOLLOWUP_ROUND_REQUESTS - 1
+    )
     assert run(model, runtime).label == "Safe"
     assert runtime.usage().followup_runs == 0
-    first, refused = model.calls[INVESTIGATOR_WITH_FOLLOWUPS]
-    assert "Follow-up runs left: 0" in first
-    assert FOLLOWUP_REFUSED_MESSAGE in refused
+    [only] = model.calls[INVESTIGATOR_WITH_FOLLOWUPS]
+    assert "Follow-up runs left: 0" in only
+    assert specialists.VERDICT_ONLY_NOTE in only
 
 
-def test_followup_request_after_refusal_raises_invalid_output():
-    model = roles(trace=[findings()] * 3, code=[findings()], inv=[CLOCK_30] * 5)
-    runtime = Runtime()
-    with pytest.raises(InvalidOutput, match="follow-up run with none left"):
+def test_asking_for_a_run_with_none_left_ends_the_verdict_quickly():
+    model = roles(trace=[findings()] * 3, code=[findings()], inv=[CLOCK_30] * 8)
+    runtime = Runtime(request_limit=ROOMY)
+    with pytest.raises(InvalidOutput):
         run(model, runtime)
     assert runtime.usage().followup_runs == 2
-    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 4  # no call after a 2nd ask
+    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) <= 2 + 3
 
 
 def test_failed_followup_counts_and_reaches_investigator():
@@ -232,11 +239,3 @@ def test_an_investigator_that_never_decides_stops_quickly():
     with pytest.raises(InvalidOutput):
         run(model, runtime)
     assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) <= 3
-
-
-def test_a_second_request_refused_for_lack_of_requests_ends_the_verdict():
-    model = roles(trace=[findings()], code=[findings()], inv=[CLOCK_30] * 6)
-    runtime = Runtime(request_limit=3 + FOLLOWUP_ROUND_REQUESTS - 1)
-    with pytest.raises(InvalidOutput, match="follow-up run with none left"):
-        run(model, runtime)
-    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 2

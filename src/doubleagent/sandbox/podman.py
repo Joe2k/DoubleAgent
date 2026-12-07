@@ -319,7 +319,8 @@ def scratch_volume(size_mib: int = 256) -> Generator[str]:
         "create",
         "--opt=type=tmpfs",
         "--opt=device=tmpfs",
-        f"--opt=o=size={int(size_mib)}m,mode=1777,nr_inodes=32768",
+        # node_modules trees are many small files: 256 inodes per MiB.
+        f"--opt=o=size={int(size_mib)}m,mode=1777,nr_inodes={int(size_mib) * 256}",
         name,
     )
     try:

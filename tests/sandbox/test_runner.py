@@ -213,6 +213,10 @@ def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch)
         (ValueError("resolver timed out"), False),
         # A package name with "timeout" in it is not a timeout.
         (ValueError("resolver failed: npm error notarget p-timeout@^9"), True),
+        (
+            ValueError("resolver failed: no matching version timeout-decorator==99"),
+            True,
+        ),
         (OSError("connection reset"), False),
         (subprocess.TimeoutExpired("npm", 180), False),
     ],
@@ -245,6 +249,28 @@ def test_run_after_a_failed_full_resolution_is_not_cached(
     assert len(isolated_phase) == 3 + 3
 
 
+@pytest.mark.parametrize(
+    ("error", "cached"),
+    [
+        (TimeoutError("dependency metadata step timed out"), False),
+        (OSError("connection reset"), False),
+        (ValueError("unsupported PyPI requirement"), True),
+    ],
+)
+def test_a_staging_failure_is_cached_only_when_it_repeats(
+    tmp_path, monkeypatch, isolated_phase, error, cached
+):
+    fixture = sample(tmp_path, monkeypatch)
+
+    def failing(*_):
+        raise error
+
+    monkeypatch.setattr(runner, "prefetch_dependencies", failing)
+    raw = runner.run_in_sandbox(fixture)
+    assert "dependency staging failed" in (raw.dir / "stderr.log").read_text()
+    assert (raw.dir / "complete.json").exists() is cached
+
+
 def test_podman_failure_while_resolving_is_not_a_fallback(tmp_path, monkeypatch):
     """A broken podman fails the run (uncached), not a run saved without deps."""
     fixture = sample(tmp_path, monkeypatch)
@@ -256,6 +282,20 @@ def test_podman_failure_while_resolving_is_not_a_fallback(tmp_path, monkeypatch)
     monkeypatch.setattr(runner, "resolve_dependencies", broken)
     with pytest.raises(runner.podman.PodmanError):
         runner.prefetch_dependencies(fixture, "full")
+
+
+def test_podman_failure_while_staging_fails_the_run(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+
+    def broken(*_):
+        raise runner.podman.PodmanError("Podman run failed")
+
+    monkeypatch.setattr(runner, "_declared", broken)
+    with pytest.raises(runner.podman.PodmanError):
+        runner.run_in_sandbox(fixture)
+    assert not isolated_phase  # no phase ran without its dependencies
 
 
 def test_exact_mode_never_resolves_online(tmp_path, monkeypatch):

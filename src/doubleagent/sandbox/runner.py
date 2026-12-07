@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from doubleagent.sandbox import podman, staging
+from doubleagent.sandbox import canaries, podman, staging
 from doubleagent.sandbox.base import refuse_sandbox_env
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
@@ -22,6 +22,11 @@ RUNS = Path(__file__).parents[3] / "runs" / "sandbox"
 DEPS = RUNS.parent / "deps"
 _IMAGE = "localhost/doubleagent-target:latest"
 _MAX_ARTIFACT = 96 * 1024 * 1024
+# /work holds the unpacked sample, npm's cache copy of the staged tarballs and the
+# installed tree. Its pages count against the writing container's 1 GiB memory limit
+# (with /tmp and npm itself), so it stays at half of that: a tree too big for it fails
+# the install with ENOSPC instead of an out-of-memory kill.
+WORK_MIB = 512
 _ALLOWED_EVIDENCE = re.compile(
     r"(?:stdout|stderr)\.log|trace\.[a-z]+\.\d+|mcp_tools\.json|env\.log"
 )
@@ -89,12 +94,14 @@ def _fingerprint(data: dict) -> str:
 
 @functools.cache
 def _image_key() -> str:
-    """The built target and sink images' ids and this module's code (it holds the
-    phase command): a run made by another image or command is rebuilt, not reused."""
+    """The built target and sink images' ids and the host code that shapes a run (the
+    phase command, container limits, canaries): a run made by another image or setup
+    is rebuilt, not reused."""
     digest = hashlib.sha256()
     for image in (podman.TARGET, podman.SINK):
         digest.update(podman.image_id(image).encode() + b"\0")
-    digest.update(Path(__file__).read_bytes())
+    for module in (__file__, podman.__file__, canaries.__file__):
+        digest.update(Path(module).read_bytes())
     return digest.hexdigest()
 
 
@@ -203,8 +210,8 @@ _MAYBE_BLIP = re.compile(
     # pip (urllib3) when the network is down or slow
     r"|NewConnectionError|name resolution|Network is unreachable|Connection refused"
     r"|Max retries exceeded|Retrying \(|ConnectTimeout|ReadTimeout|ProxyError"
-    # not a package name such as p-timeout or async-timeout
-    r"|(?<![\w-])timed? ?out\b"
+    # not a package name such as p-timeout, async-timeout or timeout-decorator
+    r"|(?<![\w-])timed? ?out(?![\w-])"
     # HTTP statuses only next to HTTP words; a bare 571 may be a traceback line number.
     r"|\bE(?:429|5\d\d)\b|HTTP(?: error)? (?:429|5\d\d)"
     r"|(?:429|5\d\d) (?:Too Many|Internal Server|Bad Gateway|Service Unavailable|Gateway)",
@@ -313,6 +320,10 @@ def _declared(sample: Sample) -> list[dict]:
             inputs={"/input/artifact": artifact_path(sample)},
         )
         manifest = output / "dependencies.json"
+        if result.timed_out:
+            # An OSError, so it is not cached (may pass later); not RuntimeError, which
+            # podman's own failures are and must not be swallowed.
+            raise TimeoutError("dependency metadata step timed out")
         if (
             result.exit_code != 0
             or not manifest.is_file()
@@ -390,12 +401,14 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                     # Install still runs offline without /deps: da-run then runs the
                     # package's own install scripts, which is where payloads live.
                     note = f"install: dependency staging failed: {str(exc)[:2048]}\n"
+                    # Only a refusal repeats; a timeout or network error may not.
+                    cacheable = isinstance(exc, ValueError)
                 if note:
                     (cache_tmp / "stderr.log").write_text(note)
             # A distinct mount for every phase; untrusted code can write only to this
             # disposable output. The private bounded volume carries package state.
             with (
-                podman.scratch_volume(size_mib=256) as work_volume,
+                podman.scratch_volume(size_mib=WORK_MIB) as work_volume,
                 podman.ensure_sink() as sink,
             ):
                 for phase in _phases(sample, params):

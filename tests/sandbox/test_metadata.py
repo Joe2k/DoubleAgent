@@ -83,3 +83,26 @@ def test_sdist_requirements_come_from_its_egg_info_and_pkg_info(metadata, tmp_pa
         {"ecosystem": "pypi", "name": "requests", "spec": ">=2"},
         {"ecosystem": "pypi", "name": "rich", "spec": "~=13.0"},
     ]
+
+
+def test_sdist_marker_sections_apply_to_every_install(metadata, tmp_path):
+    """`[:marker]` sections in requires.txt are base deps with a marker, not extras."""
+    info = tmp_path / "demo.egg-info"
+    info.mkdir()
+    (info / "requires.txt").write_text(
+        'requests\n\n[:sys_platform == "linux"]\ndistro\n\n[socks]\nPySocks\n'
+    )
+    assert metadata.declared(tmp_path, "python") == [
+        {"ecosystem": "pypi", "name": "distro", "spec": '; sys_platform == "linux"'},
+        {"ecosystem": "pypi", "name": "requests", "spec": ""},
+    ]
+
+
+def test_tab_comments_and_respaced_duplicates_are_cleaned(metadata, tmp_path):
+    (tmp_path / "requirements.txt").write_text("requests >= 2.28\t# pinned\n")
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["requests>=2.28"]\n'
+    )
+    assert metadata.declared(tmp_path, "python") == [
+        {"ecosystem": "pypi", "name": "requests", "spec": ">=2.28"},
+    ]

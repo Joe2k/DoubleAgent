@@ -40,7 +40,9 @@ def _unpack(archive: Path, root: Path, password: str | None) -> None:
 
     def copy(source, path: Path, executable: bool) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with source, path.open("xb") as out:
+        # "wb": a member listed twice keeps its last copy, as tar and npm do. No link
+        # exists yet (they come last), so this never writes through one.
+        with source, path.open("wb") as out:
             shutil.copyfileobj(source, out)
         if executable:
             path.chmod(0o755)
@@ -76,12 +78,17 @@ def _unpack(archive: Path, root: Path, password: str | None) -> None:
     for path, target in links:
         if Path(target).is_absolute() or not target or "\0" in target:
             continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # A prior link in the same archive may have changed the effective parent.
-        if path.parent.resolve().is_relative_to(root) and (
-            path.parent / target
-        ).resolve().is_relative_to(root):
-            path.symlink_to(target)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() or path.is_symlink():
+                continue  # a file or earlier link already holds the name
+            # A prior link in the same archive may have changed the effective parent.
+            if path.parent.resolve().is_relative_to(root) and (
+                path.parent / target
+            ).resolve().is_relative_to(root):
+                path.symlink_to(target)
+        except (OSError, RuntimeError):  # a parent that is a link loop (3.12 raises)
+            continue
 
 
 def _wheel_name(root: Path) -> str | None:
@@ -115,8 +122,33 @@ def _wheel_name(root: Path) -> str | None:
     return f"{stem}{build}-{tag_string}.whl"
 
 
+def _contents(folder: Path) -> list[Path]:
+    """A folder's entries without a Mac zip's resource-fork folder."""
+    return sorted(p for p in folder.iterdir() if p.name != "__MACOSX")
+
+
 def prepare(artifact: Path, dest: Path, password: str | None = None) -> Path:
     """Return an isolated package root. Keep an installable wheel in sibling wheels/."""
+    root = _find_root(artifact, dest, password)
+    # The root is moved alone, and a later link can redirect an earlier one
+    # (`a -> ../b/..`, then `b -> .`): drop links leading out of it, until none does.
+    while escaped := [
+        p for p in root.rglob("*") if p.is_symlink() and _escapes(p, root)
+    ]:
+        for link in escaped:
+            link.unlink()
+    return root
+
+
+def _escapes(link: Path, root: Path) -> bool:
+    """Whether `link` leads out of `root`; a loop (Python 3.12 raises) counts."""
+    try:
+        return not link.resolve().is_relative_to(root)
+    except (OSError, RuntimeError):
+        return True
+
+
+def _find_root(artifact: Path, dest: Path, password: str | None) -> Path:
     if artifact.stat().st_size > MAX_BYTES:
         raise ValueError("artifact exceeds reader limits")
     dest = dest.resolve()
@@ -132,7 +164,7 @@ def prepare(artifact: Path, dest: Path, password: str | None = None) -> Path:
             wheels.mkdir(exist_ok=True)
             shutil.copyfile(packed, wheels / wheel_name)
             return root
-        contents = sorted(root.iterdir())
+        contents = _contents(root)
         # npm tarballs and sdists wrap the package in one folder; DataDog adds more
         # (tmp/tmpXXXX/<name>/ or <date>-<name>-v<version>/), with a package_info
         # file next to it. Step down until a folder holds the package itself.
@@ -150,10 +182,11 @@ def prepare(artifact: Path, dest: Path, password: str | None = None) -> Path:
             ):
                 break
             root = folders[0].resolve()
-            contents = sorted(root.iterdir())
-        if len(contents) != 1 or not contents[0].is_file():
+            contents = _contents(root)
+        payload = [p for p in contents if not p.name.startswith("package_info-")]
+        if len(payload) != 1 or not payload[0].is_file():
             return root
-        nested = contents[0]
+        nested = payload[0]
         if not nested.name.lower().endswith(
             (".zip", ".whl", ".tgz", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz")
         ):

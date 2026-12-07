@@ -23,6 +23,32 @@ PYTHON = "/opt/venv/bin/python"
 # Bait env keys (canaries.CANARY_ENV on the host): the only DA_* keys the sample sees.
 CANARY_ENV_KEYS = ("DA_TEST_TOKEN",)
 FAILURES = []  # exit codes of the phase's commands that failed, in order
+# Load a module as a user would: require() its file, or import() it when it is an ES
+# module require() can't load (top-level await), or import() it by name when require()
+# can't even find it (an "exports" map with only an import entry). The file is
+# resolved first, so a package that fails part-way is never run a second time.
+LOAD_JS = """
+const [target, name = target] = process.argv.slice(1);
+const load = (spec) =>
+  import(spec).catch((failure) => {
+    console.error(failure);
+    process.exitCode = 1;
+  });
+let file;
+try {
+  file = require.resolve(target);
+} catch {}
+if (file === undefined) {
+  load(name);
+} else {
+  try {
+    require(file);
+  } catch (error) {
+    if (!["ERR_REQUIRE_ESM", "ERR_REQUIRE_ASYNC_MODULE"].includes(error.code)) throw error;
+    load(require("url").pathToFileURL(file).href);
+  }
+}
+"""
 
 
 def package_root():
@@ -38,7 +64,7 @@ def package_root():
             shutil.rmtree(UNPACK, ignore_errors=True)
         pointer.write_text(".")
     root = TREE.resolve(strict=True)
-    if not root.is_dir():
+    if root != TREE or not root.is_dir():  # not a link out of /work/sample
         raise ValueError("invalid package root")
     return root
 
@@ -213,13 +239,15 @@ def run_phase(phase, ecosystem):
         root = installed_js_root(root)
         if phase == "import":
             failed = len(FAILURES)
-            run("node", "-e", "require(process.cwd())", cwd=root)
+            name = json.loads((root / "package.json").read_text()).get("name")
+            by_name = [name] if isinstance(name, str) and name else []
+            run("node", "-e", LOAD_JS, str(root), *by_name, cwd=root)
             if len(FAILURES) > failed:
                 # The package did not load (e.g. a broken ES module build), so none of
                 # its dependencies ran either; a payload can sit in one. Load each.
                 manifest = json.loads((root / "package.json").read_text())
                 for name in manifest.get("dependencies") or {}:
-                    run("node", "-e", "require(process.argv[1])", name, cwd=root)
+                    run("node", "-e", LOAD_JS, name, cwd=root)
         else:
             bins = json.loads((root / "package.json").read_text()).get("bin", {})
             for binary in [bins] if isinstance(bins, str) else bins.values():

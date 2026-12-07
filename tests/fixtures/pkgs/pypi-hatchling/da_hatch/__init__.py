@@ -1,0 +1,1 @@
+print("HATCH_OK")

@@ -50,8 +50,15 @@ def declared(root, language):
     for requires in root.glob("*.egg-info/requires.txt"):
         if requires.stat().st_size > 65536:
             raise ValueError("requirements file too large")
-        base = ("\n" + requires.read_text()).split("\n[", 1)[0]  # sections are extras
-        requirements.update(base.splitlines())
+        # `[extra]` sections are optional; `[:marker]` ones apply to every install.
+        section = ""
+        for line in requires.read_text().splitlines():
+            if line.startswith("["):
+                section = line.strip().strip("[]")
+            elif not section:
+                requirements.add(line)
+            elif section.startswith(":") and line.strip():
+                requirements.add(f"{line.strip()}; {section[1:]}")
     for record in [*root.glob("*.dist-info/METADATA"), root / "PKG-INFO"]:
         if not record.is_file():
             continue
@@ -62,13 +69,19 @@ def declared(root, language):
         )
     found = set()
     for line in requirements:
-        line = line.split(" #")[0].strip()
+        line = re.split(r"\s#", line)[0].strip()
         if not line or line.startswith(("#", "-")):  # comments, pip options
             continue
         match = _PY_NAME.fullmatch(line)
         if not match:
             raise ValueError("unsupported PyPI requirement")
-        found.add((match[1], match[2].strip()))
+        # Spaces in the version part carry no meaning; drop them so a requirement
+        # listed in two files with different spacing is one dependency.
+        version, semicolon, marker = match[2].partition(";")
+        spec = re.sub(r"\s+", "", version) + (
+            f"; {marker.strip()}" if semicolon else ""
+        )
+        found.add((match[1], spec))
     return [
         {"ecosystem": "pypi", "name": name, "spec": spec}
         for name, spec in sorted(found, key=lambda item: (item[0].lower(), item[1]))

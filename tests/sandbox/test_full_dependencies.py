@@ -112,3 +112,23 @@ def test_the_resolver_gets_no_bait(tmp_path, monkeypatch):
     [(args, kwargs)] = calls
     assert kwargs == {"canaries": False}
     assert args[3]["DA_NO_BAIT"] == "1"
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+def test_an_es_module_only_package_runs_at_import(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch, "npm-esm-only", "npm")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (raw.dir / "stderr.log").read_text()
+    assert raw.phases["import"].exit_code == 0, errors
+    assert "ESM_OK" in (raw.dir / "stdout.log").read_text()
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+def test_a_source_package_with_a_non_setuptools_backend_installs(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch, "pypi-hatchling", "pypi")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (raw.dir / "stderr.log").read_text()
+    assert raw.phases["install"].exit_code == 0, errors
+    assert "HATCH_OK" in (raw.dir / "stdout.log").read_text()

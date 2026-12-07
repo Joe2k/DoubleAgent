@@ -440,3 +440,32 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
   dying of SIGPIPE: Python's tar reader stops at the first end block, and when that block
   ends a 10 KiB record we closed the pipe before podman wrote the second one. The export
   now reads to EOF before closing.
+
+
+## 2026-12-05
+
+E3 (eval harness and baselines):
+
+- `Attempt.models_used` added (default `[]`, so existing attempt JSON still loads). Schema change: needs all three to
+  review.
+- One first run (`RunParams()`) per sample, shared by every arm and repeat. If it fails, every attempt on that sample
+  is `error` ("first run failed"), counted as infrastructure, not model, error.
+- Hard rules override only the LLM arms (`label_raw` = the arm's answer, `label_final` = Malicious if a rule fired).
+  `rules_only` and `guarddog` are judged on their own labels. A failed attempt (`invalid` / `timeout` / `error`) has
+  no `label_final`, even if a rule fired; `rules_fired` is still saved, so metrics can apply rules to failures later.
+- Per-attempt traces: llm-compat reads `LLM_RECORD_FILE` once, when `trace_session()` starts, and clients find the
+  session through a context variable. The harness sets the variable only while the session starts (no await in
+  between), so concurrent attempts each record to their own `.jsonl` and the environment is left unchanged.
+- Arm functions, `fired_rules` and `validate_findings` are imported by name on first use
+  (`harness.ARM_FUNCTIONS`, `FIRED_RULES`, `VALIDATE_FINDINGS`), so `doubleagent eval run` works as soon as the
+  sandbox (S3) and agents (A1-A5) PRs merge, with no code change. Tests always pass stubs.
+- Budget guard: before each attempt, spent + mean cost per finished LLM attempt x LLM attempts left must stay within
+  `--budget`; once it doesn't, nothing new starts and the run raises `BudgetGuardStop` after in-flight attempts
+  finish. Up to `concurrency` attempts are already running when it trips, so the overshoot is at most that many.
+- `eval/dataset.py` got `load` / `freeze` / `assert_frozen` early, because the harness needs the freeze check. FROZEN
+  holds one `<split> <digest>` line per frozen split. E1 adds selection and the `data` CLI.
+- GuardDog: `guarddog <npm|pypi> scan <dir> --output-format=json` in a `--network none` container
+  (`eval/guarddog.Containerfile`); MCP servers and skills are scanned as npm or PyPI by language. Not yet built or run
+  on the VM: the image, the unzip step and the JSON's `issues` field still need checking there, and the guarddog
+  version pinned.
+- `eval run` uses `FakeSandbox --fixtures` until `RealSandbox` (S4) lands.

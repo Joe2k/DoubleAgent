@@ -1,13 +1,28 @@
-"""Pipeline architecture: sandbox report -> Log Reader (small) -> Investigator (large) -> Verdict."""
+"""Pipeline architecture: sandbox report -> Log Reader (small) -> Investigator (large) -> Verdict.
 
+Strands' Graph gives every node the original task, so the task holds only package
+metadata and the run id. The Log Reader is an `OwnInputNode` that reads its own prompt,
+which carries the wrapped report. The Investigator gets the task plus the Log Reader's
+findings, wrapped as untrusted data and not verified: whatever evidence the Log Reader
+drops is lost.
+"""
+
+from strands.agent.agent_result import AgentResult
 from strands.models import Model
 from strands.multiagent import GraphBuilder
 from strands.types.exceptions import StructuredOutputException
 
+from doubleagent.agents.graph import (
+    OwnInputNode,
+    analyst_findings,
+    cut_quotes,
+    text_result,
+)
 from doubleagent.agents.prompts import (
-    INVESTIGATOR,
     LOG_READER,
+    PIPELINE_INVESTIGATOR,
     Findings,
+    sample_metadata_text,
     wrap_untrusted,
 )
 from doubleagent.agents.tools import sandbox_client, trace_tools
@@ -28,9 +43,8 @@ async def run_pipeline(
 
     `model` is a test hook (e.g. FakeModel) shared by both agents.
     """
-    task = (
-        f"Package: {sample.name} {sample.version} ({sample.ecosystem})\n"
-        f"run_id: {report.run_id}\n"
+    log_reader_prompt = (
+        f"{sample_metadata_text(sample, report, include_sample_id=True)}\n"
         f"Behavior report:\n{wrap_untrusted(report.model_dump_json())}"
     )
     with sandbox_client(sandbox) as client:
@@ -44,23 +58,29 @@ async def run_pipeline(
         )
         investigator = runtime.agent(
             "investigator",
-            INVESTIGATOR,
+            PIPELINE_INVESTIGATOR,
             model_size="large",
             structured_output_model=Verdict,
             model=model,
         )
+
+        async def read_log() -> AgentResult:
+            found = analyst_findings(await log_reader.invoke_async(log_reader_prompt))
+            findings_json = Findings(findings=cut_quotes(found)).model_dump_json()
+            return text_result(f"Log Reader findings:\n{wrap_untrusted(findings_json)}")
+
         builder = GraphBuilder()
-        builder.add_node(log_reader, "log_reader")
+        builder.add_node(OwnInputNode(read_log), "log_reader")
         builder.add_node(investigator, "investigator")
         builder.add_edge("log_reader", "investigator")
         builder.set_entry_point("log_reader")
         graph = builder.build()
         try:
-            result = await runtime.run_with_limits(graph.invoke_async(task))
+            result = await runtime.run_with_limits(
+                graph.invoke_async(sample_metadata_text(sample, report))
+            )
         except StructuredOutputException as e:
             raise InvalidOutput(str(e)) from e
-    # Graph feeds the investigator the original task plus str(Log Reader result), which
-    # is the Findings JSON because AgentResult.__str__ prefers structured output.
     node = result.results.get("investigator")
     verdicts = [
         r.structured_output

@@ -430,3 +430,9 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
   stops `dns.log` at its cap while lookups still resolve; the stealer's exfil `writev`
   shows the canary within strace's 256 bytes; `test_real_matches_fake_formats`,
   follow-up isolation and the Python 3.12 reader tests pass.
+- Review follow-up: strace's "No space left on device" lines only mark a trace as lost
+  when `/out` was really full (what it held within 1 MiB of its 64 MiB). The sample
+  shares stderr, so before this it could print the line and get `truncated` on a run
+  that lost nothing. The VM probe that fills `/out` still gets the mark (64.0 MiB used).
+  The podman CI job moved to `podman.yml` and runs only when sandbox, eval, schema or
+  dependency files change; it isn't a required check, so skipping it blocks nothing.

@@ -17,6 +17,7 @@ from doubleagent.sandbox.observed import require_rootless_podman
 PACKAGE = Path(__file__).parent
 TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
+EVIDENCE_BYTES = 64 * 1024 * 1024  # each phase's /out volume
 
 
 class PodmanError(RuntimeError):
@@ -134,7 +135,7 @@ def run_container(
     inputs: dict[str, Path] | None = None,
     work_volume: str | None = None,
 ) -> ContainerResult:
-    with scratch_volume(64) as evidence_volume:
+    with scratch_volume(EVIDENCE_BYTES // 1024**2) as evidence_volume:
         try:
             return _execute(
                 image,

@@ -130,11 +130,27 @@ def _copy_evidence(source: Path, dest: Path) -> None:
     _mark_lost_traces(source, dest)
 
 
+def _evidence_volume_was_full(source: Path) -> bool:
+    """Whether /out was (nearly) full: what it held, in 4 KiB pages, within 1 MiB of
+    its size. stdout.log and stderr.log are written outside it."""
+    pages = sum(
+        -(-entry.stat().st_size // 4096)
+        for entry in source.iterdir()
+        if entry.is_file() and entry.name not in ("stdout.log", "stderr.log")
+    )
+    return pages * 4096 >= podman.EVIDENCE_BYTES - 1024 * 1024
+
+
 def _mark_lost_traces(source: Path, dest: Path) -> None:
     """End each trace strace reported it could not finish with TRACE_LOST. The sample
-    shares stderr, so it can only add this mark, never hide a real one."""
+    shares stderr and could print strace's message itself, so it only counts when the
+    volume really was full."""
     stderr = source / "stderr.log"
-    if not stderr.is_file() or stderr.is_symlink():
+    if (
+        not stderr.is_file()
+        or stderr.is_symlink()
+        or not _evidence_volume_was_full(source)
+    ):
         return
     for name in sorted(set(_TRACE_WRITE_FAILED.findall(stderr.read_bytes()))):
         trace = dest / name.decode()

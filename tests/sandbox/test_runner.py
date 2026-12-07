@@ -545,7 +545,9 @@ def test_oversized_trace_keeps_head_and_tail_and_marks_report(
     assert report.search_trace(raw.dir, "trace cut")
 
 
-def test_trace_cut_short_by_a_full_evidence_volume_is_marked(tmp_path):
+def test_trace_cut_short_by_a_full_evidence_volume_is_marked(tmp_path, monkeypatch):
+    # Two 4 KiB pages of traces fill a volume this size, within the 1 MiB slack.
+    monkeypatch.setattr(runner.podman, "EVIDENCE_BYTES", 1024 * 1024 + 8192)
     source, dest = tmp_path / "out", tmp_path / "run"
     source.mkdir()
     dest.mkdir()
@@ -561,6 +563,19 @@ def test_trace_cut_short_by_a_full_evidence_volume_is_marked(tmp_path):
     assert (dest / "trace.execute.10").read_bytes() == b"10 exit_group(0) = ?\n"
     assert not (dest / "trace.execute.404").exists()
     assert report.search_trace(dest, "evidence volume was full")
+
+
+def test_out_of_space_lines_count_only_when_the_volume_was_full(tmp_path):
+    """The sample shares stderr and could print strace's message itself."""
+    source, dest = tmp_path / "out", tmp_path / "run"
+    source.mkdir()
+    dest.mkdir()
+    (source / "trace.execute.9").write_bytes(b"9 exit_group(0) = ?\n")
+    (source / "stderr.log").write_bytes(
+        b"strace: /out/trace.execute.9: No space left on device\n"
+    )
+    runner._copy_evidence(source, dest)
+    assert (dest / "trace.execute.9").read_bytes() == b"9 exit_group(0) = ?\n"
 
 
 def test_oversized_stdout_keeps_its_end_after_a_marker(tmp_path, monkeypatch):

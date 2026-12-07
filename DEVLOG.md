@@ -483,3 +483,24 @@ E3 (eval harness and baselines):
 - **Paid failures keep their cost:** if the evidence check fails after the arm returned, the attempt is now an `error` inside `_llm_attempt`, with the runtime's usage (requests, tokens, cost) and the verdict kept. No label is set. Before, the outer catch saved `requests=0, cost=0`, so the budget guard missed that spend and a rerun paid again.
 - **Retry by cost, not requests:** a rerun now retries an `error` whose `cost_usd` is 0, not one with `requests == 0`. A call that fails at OpenRouter (429/5xx) counts as a request but isn't billed, so it is retried. An error that cost something is kept, so a rerun still never pays twice.
 - **Duplicate code:** `eval/dataset.py` now matches #38 and #39 (its `freeze --force` guard), so the three PRs merge cleanly in any order.
+
+## 2026-12-06 — E1 (sample selection and manifests)
+
+- **Source:** a blobless, no-checkout clone of the DataDog dataset (`data/samples/.datadog`, gitignored). `git ls-tree` lists all 29,451 zips without downloading any. Only zips in each ecosystem's inspection pool are copied out, with `git cat-file`, still encrypted. Checked against the real tree: every path parses, ids are unique, and 268 older samples have no version folder (`version="unversioned"`).
+- **Static inspection:** runs in a one-shot `--network=none` container on the target image, with the sandbox's hardening flags. It reuses the image's `archive.prepare` and runs `eval/features.py`, whose source is sent to the container with `python -I -c`. Nothing is imported or executed. `features.py` is stdlib-only and Python 3.12, the image's version, so it is also unit-tested directly on harmless folders.
+- **Package root:** DataDog zips wrap the package in temp folders (`tmp/tmpXXXX/<name>/package/`, `var/folders/.../<name>/<name>-<ver>/`). The root is the shallowest folder holding `package.json` (npm), `setup.py`, `pyproject.toml` or `PKG-INFO` (PyPI), or `SKILL.md` (skills).
+- **Features:**
+  - *Install hook:* npm preinstall, install or postinstall; PyPI `setup.py` or a `.pth` file.
+  - *Import code:* npm main file non-empty; any call at module level in a top-level Python package or module, outside defs and imports; a skill has files in `scripts/`, the only thing `da-run` executes for skills.
+  - *Dependency count:* npm `dependencies`; PyPI literal `install_requires`, then `pyproject.toml`, then `Requires-Dist`. A non-literal `install_requires` is "unknown" and is excluded.
+  - *x86 ELF:* detected by magic bytes and e_machine.
+  - *Windows-only and gated:* regex markers. Windows-only needs Windows signs and no Linux sign. Gated means sandbox or VM detection, a geo or IP lookup, or a host or user name check.
+  - These are heuristics. The hand-review pass in `data/manifests/exclusions.md` is the backstop.
+- **Order:** one version per package. Discovery date (from the filename) on or after the cutoff (default 2026-06-01) first, then undated (all skills), then older, with a seeded shuffle within each group. The test split is chosen before dev, so test gets the post-cutoff samples. Dev and test are disjoint by package name.
+- **Cutoff supply:** PyPI has only 18 packages discovered after 2026-06-01, against 1,821 for npm. Most PyPI picks will therefore be older, which is fine since the rule is "prefer". The `pypi_malregistry` fallback was not built because DataDog has 1,586 PyPI packages, far more than needed.
+- **Output:** `data select` writes `dev.json`, `test.json` and `selection.jsonl`, which records each inspected candidate's split and exclusion reasons for the hand-review pass.
+  - Samples from other datasets already in a manifest (E2's benign, MCP and red-team) are kept.
+  - A frozen split is never reselected.
+  - Inspection results are cached by sha256 in `data/samples/.inspect/`.
+- **Duplicate code:** `eval/dataset.py` and `tests/eval/test_dataset.py` are byte-identical to the E3 branch (#36), so the two PRs merge cleanly in either order.
+- **Not run yet:** container inspection and a full `data select` need the arm64 VM (target image and rootless podman). The `podman`-marked `test_inspect_in_container` covers inspection there.

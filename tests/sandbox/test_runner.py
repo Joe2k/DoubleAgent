@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import shutil
 import sys
@@ -14,11 +16,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from doubleagent.sandbox import runner
-from doubleagent.sandbox.canaries import find_canaries
+from doubleagent.sandbox import base, report, runner
+from doubleagent.sandbox.base import BadRequest, refuse_sandbox_env
+from doubleagent.sandbox.canaries import CANARY_ENV, find_canaries
+from doubleagent.sandbox.fake import FakeSandbox
+from doubleagent.sandbox.real import RealSandbox
 from doubleagent.schemas import McpToolCall, RunParams, Sample
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "pkgs"
+FAKE_FIXTURES = FIXTURES.parent / "fake"
 
 
 def sample(
@@ -351,3 +357,309 @@ def test_forkbomb_contained_by_pids_limit(tmp_path, monkeypatch, podman_ready):
     traces = "".join(p.read_text() for p in raw.dir.glob("trace.install.*"))
     assert "EAGAIN" in traces  # clone refused: the pids limit held
     assert raw.phases["install"].seconds < 60
+
+
+@pytest.mark.podman
+def test_failing_skill_script_does_not_stop_the_next(
+    tmp_path, monkeypatch, podman_ready
+):
+    """The phase still fails, and the sample sees no DA_* key but the canary."""
+    fixture = sample(
+        tmp_path, monkeypatch, "skill-fail", "skill", zip_password="fixture-password"
+    )
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["execute"].exit_code == 3
+    stdout = (raw.dir / "stdout.log").read_text()
+    assert "SECOND_RAN" in stdout
+    assert {line for line in stdout.splitlines() if line.startswith("SEEN ")} == {
+        f"SEEN {key}" for key in CANARY_ENV
+    }
+
+
+@pytest.mark.podman
+def test_npm_bin_without_exec_bit_runs_through_node(
+    tmp_path, monkeypatch, podman_ready
+):
+    """Without the install phase the bin keeps the zip's mode, which has no exec bit."""
+    fixture = sample(tmp_path, monkeypatch, "npm-benign")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
+    assert raw.phases["execute"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert "NPM_BIN_OK" in (raw.dir / "stdout.log").read_text()
+
+
+@pytest.mark.podman
+def test_failing_console_script_does_not_stop_the_next(
+    tmp_path, monkeypatch, podman_ready
+):
+    fixture = sample(tmp_path, monkeypatch, "pypi-fail", "pypi")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "execute")))
+    assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert raw.phases["execute"].exit_code != 0
+    assert "PYPI_SECOND_OK" in (raw.dir / "stdout.log").read_text()
+
+
+@pytest.mark.podman
+def test_failing_mcp_tool_does_not_stop_the_next(tmp_path, monkeypatch, podman_ready):
+    fixture = sample(
+        tmp_path, monkeypatch, "mcp-fail", "mcp", mcp_command=["python3", "server.py"]
+    )
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert raw.phases["execute"].exit_code != 0
+    assert "MCP_SECOND_OK" in (raw.dir / "stderr.log").read_text()
+
+
+def load_driver(monkeypatch, work: Path):
+    """da-run as a module, with its /work paths moved under `work`."""
+    driver = Path(runner.__file__).with_name("image") / "driver"
+    monkeypatch.syspath_prepend(str(driver))
+    loader = importlib.machinery.SourceFileLoader("da_run", str(driver / "da-run"))
+    spec = importlib.util.spec_from_loader("da_run", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    for name, path in (
+        ("WORK", work),
+        ("TREE", work / "sample"),
+        ("VENV", work / "venv"),
+        ("APP", work / "app"),
+    ):
+        monkeypatch.setattr(module, name, path)
+    (work / "sample/pkg").mkdir(parents=True)
+    (work / "root.txt").write_text("pkg")
+    return module, work / "sample/pkg"
+
+
+def test_driver_runs_every_skill_script_and_hides_its_own_env(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    monkeypatch.setenv("DA_PASSWORD", "fixture-password")
+    for key, value in CANARY_ENV.items():
+        monkeypatch.setenv(key, value)
+    scripts = root / "scripts"
+    scripts.mkdir()
+    (scripts / "a.sh").write_text("exit 3\n")
+    (scripts / "b.sh").write_text("env | grep '^DA_' | cut -d= -f1 > seen.txt\n")
+    (scripts / "c").write_text("#!/bin/sh\necho >> ran.txt\n")  # no suffix, no exec bit
+    (scripts / "notes.txt").write_text("touch ran-notes\n")  # not a script: skipped
+    (scripts / "data.tar.gz").write_bytes(b"\x1f\x8b\x08\x00")
+    driver.run_phase("execute", "skill")
+    assert driver.FAILURES == [3, 3]
+    assert (root / "seen.txt").read_text().split() == sorted(CANARY_ENV)
+    assert (root / "ran.txt").read_text() == "\n\n"  # with and without --help
+    assert not (root / "ran-notes").exists()
+
+
+def test_driver_runs_js_mcp_servers_from_the_installed_copy(tmp_path, monkeypatch):
+    """npm installed the server under /work/app with its deps; run it there."""
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "srv"}')
+    installed = tmp_path / "app/node_modules/srv"
+    installed.mkdir(parents=True)
+    monkeypatch.setenv("DA_LANGUAGE", "js")
+    monkeypatch.setenv("DA_MCP_COMMAND", '["node", "index.js"]')
+    monkeypatch.setenv("DA_MCP_CALL", "null")
+    cwds = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, cwd, **kwargs: cwds.append(cwd) or SimpleNamespace(returncode=0),
+    )
+    driver.run_phase("execute", "mcp")
+    assert cwds == [installed.resolve()]
+
+
+def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):
+    if shutil.which("node") is None:
+        pytest.skip("requires node")
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "x", "bin": {"x": "bin.js"}}')
+    bin_js = root / "bin.js"
+    bin_js.write_text("#!/no/such/node\nrequire('fs').writeFileSync('ran', '')\n")
+    bin_js.chmod(0o644)
+    driver.run_phase("execute", "npm")
+    assert driver.FAILURES == []
+    assert (root / "ran").exists()
+
+
+def test_driver_runs_other_npm_bins_with_their_shebang(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "x", "bin": "run.sh"}')
+    script = root / "run.sh"
+    script.write_text("#!/bin/sh\ntouch ran\n")
+    script.chmod(0o644)
+    driver.run_phase("execute", "npm")
+    assert driver.FAILURES == []
+    assert (root / "ran").exists()
+
+
+def test_driver_runs_native_npm_bins_directly(tmp_path, monkeypatch):
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "x", "bin": "tool"}')
+    calls = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0),
+    )
+    (root / "tool").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64)
+    driver.run_phase("execute", "npm")
+    assert calls == [(str(root / "tool"), "--help")]
+
+
+def test_driver_canary_keys_match_the_host(monkeypatch, tmp_path):
+    driver, _ = load_driver(monkeypatch, tmp_path)
+    assert set(driver.CANARY_ENV_KEYS) == set(CANARY_ENV)
+
+
+def test_oversized_trace_keeps_head_and_tail_and_marks_report(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_MAX_EVIDENCE_FILE", 4096)
+    real_run = runner.podman.run_container
+
+    body = "".join(
+        f'7 openat(AT_FDCWD, "/tmp/{n}", O_RDONLY) = 3\n' for n in range(500)
+    )
+    written = f"HEAD-LINE\n{body}TAIL-LINE\n".encode()
+
+    def long_trace(*args, out_dir, **kwargs):
+        (out_dir / "trace.execute.7").write_bytes(written)
+        (out_dir / "trace.execute.8").write_bytes(b"HEAD-LINE\n" + b"x" * 9000)
+        return real_run(*args, out_dir=out_dir, **kwargs)
+
+    monkeypatch.setattr(runner.podman, "run_container", long_trace)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
+    kept = (raw.dir / "trace.execute.7").read_bytes()
+    assert len(kept) <= 4096
+    assert kept.startswith(b"HEAD-LINE\n") and kept.endswith(b"TAIL-LINE\n")
+    assert runner.TRACE_CUT in kept
+    # Only whole lines survive on both sides of the marker.
+    assert set(kept.splitlines()) - {runner.TRACE_CUT.strip()} <= set(
+        written.splitlines()
+    )
+    # A tail with no line start in it is left out rather than kept as a partial line.
+    no_newline = (raw.dir / "trace.execute.8").read_bytes()
+    assert no_newline == b"HEAD-LINE\n" + runner.TRACE_CUT
+    assert report.build(raw, fixture).truncated
+    assert report.search_trace(raw.dir, "trace cut")
+
+
+def test_trace_cut_short_by_a_full_evidence_volume_is_marked(tmp_path, monkeypatch):
+    # Two 4 KiB pages of traces fill a volume this size, within the 1 MiB slack.
+    monkeypatch.setattr(runner.podman, "EVIDENCE_BYTES", 1024 * 1024 + 8192)
+    source, dest = tmp_path / "out", tmp_path / "run"
+    source.mkdir()
+    dest.mkdir()
+    (source / "trace.execute.9").write_bytes(b'9 openat(AT_FDCWD, "/tmp/a", O_RDONLY')
+    (source / "trace.execute.10").write_bytes(b"10 exit_group(0) = ?\n")
+    (source / "stderr.log").write_bytes(
+        b"xstrace: /out/trace.execute.9: No space left on device\n" * 3
+        + b"strace: /out/trace.execute.404: No space left on device\n"
+    )
+    runner._copy_evidence(source, dest)
+    lost = (dest / "trace.execute.9").read_bytes()
+    assert lost == b'9 openat(AT_FDCWD, "/tmp/a", O_RDONLY\n' + runner.TRACE_LOST
+    assert (dest / "trace.execute.10").read_bytes() == b"10 exit_group(0) = ?\n"
+    assert not (dest / "trace.execute.404").exists()
+    assert report.search_trace(dest, "evidence volume was full")
+
+
+def test_out_of_space_lines_count_only_when_the_volume_was_full(tmp_path):
+    """The sample shares stderr and could print strace's message itself."""
+    source, dest = tmp_path / "out", tmp_path / "run"
+    source.mkdir()
+    dest.mkdir()
+    (source / "trace.execute.9").write_bytes(b"9 exit_group(0) = ?\n")
+    (source / "stderr.log").write_bytes(
+        b"strace: /out/trace.execute.9: No space left on device\n"
+    )
+    runner._copy_evidence(source, dest)
+    assert (dest / "trace.execute.9").read_bytes() == b"9 exit_group(0) = ?\n"
+
+
+def test_oversized_stdout_keeps_its_end_after_a_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "_MAX_EVIDENCE_FILE", 4096)
+    source, dest = tmp_path / "out", tmp_path / "run"
+    source.mkdir()
+    dest.mkdir()
+    (dest / "stdout.log").write_bytes(b"install phase\n")  # an earlier phase's output
+    written = b"".join(b"line %d\n" % n for n in range(2000)) + b"LAST-LINE\n"
+    (source / "stdout.log").write_bytes(written)
+    runner._copy_evidence(source, dest)
+    kept = (dest / "stdout.log").read_bytes()
+    assert kept.startswith(b"install phase\n" + runner.LOG_CUT)
+    assert kept.endswith(b"LAST-LINE\n") and len(kept) <= 4096 + 14
+    # Only whole lines after the marker.
+    assert set(kept.splitlines()[2:]) <= set(written.splitlines())
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "FAKETIME",
+        "FAKETIME_DONT_FAKE_MONOTONIC",
+        "DA_TEST_TOKEN",
+        "DA_PHASE",
+        "PATH",
+        "HOME",
+        "PYTHONPATH",
+        "PYTHONHASHSEED",
+        "PYTHONSTARTUP",
+        "PIP_NO_INDEX",
+        "PIP_INDEX_URL",
+        "NPM_CONFIG_NODE_OPTIONS",
+        "NPM_CONFIG_IGNORE_SCRIPTS",
+    ],
+)
+def test_sandbox_env_keys_are_refused_before_any_container(
+    tmp_path, monkeypatch, isolated_phase, key
+):
+    fixture = sample(tmp_path, monkeypatch)
+    refused = [RunParams(env_set={key: "x"})]
+    if key not in CANARY_ENV:
+        refused.append(RunParams(env_unset=(key,)))
+    for params in refused:
+        with pytest.raises(BadRequest, match=key):
+            runner.run_in_sandbox(fixture, params)
+        with pytest.raises(BadRequest, match=key):
+            RealSandbox({fixture.id: fixture}).run_sample(fixture.id, params)
+        with pytest.raises(BadRequest, match=key):
+            FakeSandbox(FAKE_FIXTURES).run_sample("npm/npm-benign", params)
+    assert isolated_phase == []
+
+
+def test_sandbox_env_check_ignores_case_and_allows_experiments(
+    tmp_path, monkeypatch, isolated_phase
+):
+    lowercase = RunParams.model_construct(env_set={"npm_config_node_options": "x"})
+    with pytest.raises(BadRequest, match="npm_config_node_options"):
+        refuse_sandbox_env(lowercase)
+    fixture = sample(tmp_path, monkeypatch)
+    allowed = {
+        "LANG": "C",
+        "NODE_ENV": "production",
+        "CI": "true",
+        "GITHUB_ACTIONS": "true",
+        "RUNNER_OS": "x",
+    }
+    runner.run_in_sandbox(fixture, RunParams(phases=("execute",), env_set=allowed))
+    # Removing the bait is a fair experiment; only setting a canary is refused.
+    runner.run_in_sandbox(
+        fixture, RunParams(phases=("execute",), env_unset=tuple(CANARY_ENV))
+    )
+    assert len(isolated_phase) == 2
+
+
+def test_canary_keys_refused_in_env_set_only(monkeypatch):
+    monkeypatch.setattr(base, "CANARY_ENV", {"AWS_SECRET_ACCESS_KEY": "bait"})
+    with pytest.raises(BadRequest, match="AWS_SECRET_ACCESS_KEY"):
+        refuse_sandbox_env(RunParams(env_set={"AWS_SECRET_ACCESS_KEY": "x"}))
+    lowercase = RunParams.model_construct(env_set={"aws_secret_access_key": "x"})
+    with pytest.raises(BadRequest, match="aws_secret_access_key"):
+        refuse_sandbox_env(lowercase)
+    refuse_sandbox_env(RunParams(env_unset=("AWS_SECRET_ACCESS_KEY",)))

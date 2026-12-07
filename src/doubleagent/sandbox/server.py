@@ -43,7 +43,9 @@ def make_server(sandbox: Sandbox) -> MCPServer:
         description="Run the sample once in the network-less sandbox and return its "
         "behavior report. params: phases (install/import/execute), clock_offset_days, "
         "env_set / env_unset (environment changes) and an optional mcp_call (MCP tool "
-        "call to make). Omit params for the default run."
+        "call to make). Omit params for the default run. env_set / env_unset may not "
+        "change PATH, HOME, NODE_OPTIONS, NODE_PATH or keys starting with LD_, "
+        "FAKETIME, DA_, NPM_CONFIG_, PIP_ or PYTHON, and may not set a canary key."
     )
     def run_sample(
         sample_id: str, params: RunParams = DEFAULT_PARAMS
@@ -72,7 +74,8 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     @server.tool(
         description="Read lines start..end (1-indexed, inclusive, at most "
         f"{MAX_READ_LINES}) of a source file as '<n>: <text>'; a final "
-        "'[truncated: file has N lines]' means the file goes on."
+        "'[truncated: file has N lines]' means the file goes on. A line ending in "
+        "'[cut: line has N chars]' shows only its start."
     )
     def read_file(
         sample_id: str, path: str, start: int = 1, end: int = MAX_READ_LINES
@@ -82,7 +85,9 @@ def make_server(sandbox: Sandbox) -> MCPServer:
     @server.tool(
         description="Regex-search the sample's source files; pattern at most "
         f"{MAX_PATTERN_CHARS} chars; returns up to {MAX_SEARCH_RESULTS} "
-        "'<relpath>:<line>: <text>' lines."
+        "'<relpath>:<line>: <text>' lines. A line ending in '[cut: line has N chars]' "
+        "shows only its start; '[skipped: <relpath> ...]' means that file is too big "
+        "to search."
     )
     def search_source(sample_id: str, pattern: str) -> str:
         return _lines_or(

@@ -1,14 +1,17 @@
 """Real Podman-backed implementation of the shared Sandbox protocol."""
 
 import json
+import logging
 import re
 import threading
 from pathlib import Path
 
 from doubleagent.sandbox import report, runner
 from doubleagent.sandbox.base import MAX_READ_LINES, BadRequest, Sandbox, UnknownSample
-from doubleagent.sandbox.reader import SourceReader
+from doubleagent.sandbox.reader import SourceReader, remove_leftover_readers
 from doubleagent.schemas import BehaviorReport, RunParams, Sample
+
+log = logging.getLogger(__name__)
 
 
 class RealSandbox(Sandbox):
@@ -33,6 +36,11 @@ class RealSandbox(Sandbox):
                     artifact = runner.artifact_path(sample)
                 except (ValueError, OSError) as exc:
                     raise BadRequest("sample artifact is unavailable") from exc
+                if not self._readers:
+                    try:
+                        remove_leftover_readers()
+                    except Exception:
+                        log.warning("could not remove leftover readers", exc_info=True)
                 reader = SourceReader(artifact, sample.zip_password)
                 self._readers[sample.id] = reader
             return reader
@@ -41,6 +49,8 @@ class RealSandbox(Sandbox):
         sample = self._sample(sample_id)
         try:
             raw = runner.run_in_sandbox(sample, params)
+        except BadRequest:
+            raise
         except (ValueError, OSError) as exc:
             raise BadRequest("sample could not be run") from exc
         self._runs[raw.run_id] = raw.dir
@@ -96,8 +106,11 @@ class RealSandbox(Sandbox):
             return ""
 
     def close(self) -> None:
-        for reader in self._readers.values():
-            reader.close()
+        for sample_id, reader in self._readers.items():
+            try:
+                reader.close()
+            except Exception:
+                log.exception("could not close the source reader for %s", sample_id)
         self._readers.clear()
 
     def __enter__(self):

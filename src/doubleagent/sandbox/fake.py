@@ -28,9 +28,11 @@ from pathlib import Path
 
 from doubleagent.sandbox.base import (
     MAX_READ_LINES,
+    MAX_SOURCE_FILE_BYTES,
     BadRequest,
     Sandbox,
     UnknownSample,
+    refuse_sandbox_env,
 )
 from doubleagent.sandbox.text import format_lines, read_lines, safe_join, search_files
 from doubleagent.schemas import BehaviorReport, RunParams
@@ -67,7 +69,9 @@ class FakeSandbox(Sandbox):
         return out
 
     def run_sample(self, sample_id: str, params: RunParams) -> BehaviorReport:
-        path = self._sample_dir(sample_id) / f"{params.key()}.json"
+        sample_dir = self._sample_dir(sample_id)
+        refuse_sandbox_env(params)
+        path = sample_dir / f"{params.key()}.json"
         if not path.is_file():
             raise BadRequest(
                 f"no recorded run for {sample_id} with params key {params.key()}"
@@ -88,10 +92,12 @@ class FakeSandbox(Sandbox):
         p = safe_join(self._sample_dir(sample_id) / "src", path)
         if not p.is_file():
             raise BadRequest(f"no such file: {path}")
+        if p.stat().st_size > MAX_SOURCE_FILE_BYTES:
+            raise BadRequest("source file exceeds reader limit")
         return format_lines(read_lines(p), start, end)
 
     def search_source(self, sample_id: str, pattern: str) -> list[str]:
-        return search_files(pattern, self._source_files(sample_id))
+        return search_files(pattern, self._source_files(sample_id), source=True)
 
     def mcp_tool_list(self, sample_id: str) -> str:
         p = self._sample_dir(sample_id) / "mcp_tools.json"

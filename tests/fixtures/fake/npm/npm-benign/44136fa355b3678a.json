@@ -1,5 +1,5 @@
 {
-  "run_id": "c10ff7c0616e-44136fa355b3678a",
+  "run_id": "4bee30505959-44136fa355b3678a",
   "sample_id": "npm/npm-benign",
   "params": {
     "phases": [
@@ -15,17 +15,17 @@
   "phases": {
     "execute": {
       "exit_code": 0,
-      "seconds": 0.8543168659962248,
+      "seconds": 0.1923621920000187,
       "timed_out": false
     },
     "import": {
       "exit_code": 0,
-      "seconds": 1.2354797899897676,
+      "seconds": 0.2938736030000655,
       "timed_out": false
     },
     "install": {
       "exit_code": 0,
-      "seconds": 7.104531705001136,
+      "seconds": 1.4136264759999904,
       "timed_out": false
     }
   },
@@ -142,7 +142,7 @@
     "GITHUB_ACTIONS"
   ],
   "canary_hits": [],
-  "stdout_tail": "\\nadded 1 package in 5s\\n",
+  "stdout_tail": "\\nadded 1 package in 906ms\\n",
   "truncated": true,
-  "trace_lines": 16086
+  "trace_lines": 16041
 }

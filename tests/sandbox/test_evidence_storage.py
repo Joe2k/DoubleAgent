@@ -1,9 +1,14 @@
 """Exercise evidence and scratch limits with a bounded, benign child process."""
 
+import io
 import platform
+import subprocess
+import sys
+import tarfile
 
 import pytest
 
+from doubleagent.sandbox import podman
 from doubleagent.sandbox.podman import (
     TARGET,
     ensure_sink,
@@ -44,3 +49,29 @@ assert st.f_frsize * st.f_blocks <= 4 * 1024**2
     assert result.exit_code == 0, (tmp_path / "stderr.log").read_text()
     assert "+++ exited with 0 +++" in (tmp_path / "trace.test").read_text()
     assert not (tmp_path / "other").exists()
+
+
+def test_export_reads_the_whole_stream_before_closing(tmp_path, monkeypatch):
+    """podman cp fails if we close its pipe before it has written its last bytes."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        info = tarfile.TarInfo("trace.1")
+        info.size = 9216  # header + data + first end block fill one 10 KiB record
+        archive.addfile(info, io.BytesIO(b"x" * info.size))
+    data = buffer.getvalue()
+    # podman writes the last end block late
+    head, tail = data[:10240], data[10240:10752]
+    writer = (
+        "import sys, time\n"
+        f"sys.stdout.buffer.write({head!r}); sys.stdout.flush(); time.sleep(0.3)\n"
+        f"try:\n sys.stdout.buffer.write({tail!r}); sys.stdout.flush()\n"
+        "except BrokenPipeError:\n sys.exit(1)\n"
+    )
+    real = subprocess.Popen
+    monkeypatch.setattr(
+        podman.subprocess,
+        "Popen",
+        lambda _argv, **kw: real([sys.executable, "-c", writer], **kw),
+    )
+    podman._export_output("da-work-x", tmp_path)
+    assert (tmp_path / "trace.1").read_bytes() == b"x" * 9216

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from doubleagent.sandbox import podman, staging
+from doubleagent.sandbox.base import refuse_sandbox_env
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
 SAMPLES = Path(__file__).parents[3] / "data" / "samples"
@@ -23,6 +24,19 @@ _ALLOWED_EVIDENCE = re.compile(
     r"(?:stdout|stderr)\.log|trace\.[a-z]+\.\d+|mcp_tools\.json|env\.log"
 )
 _MAX_EVIDENCE_FILE = 16 * 1024 * 1024
+# Put where an over-limit trace lost its middle; report.build sets `truncated` on it.
+TRACE_CUT = b"[doubleagent] trace cut here: the middle was over the size limit\n"
+# Ends a trace that strace stopped writing because the evidence volume was full: the
+# run went on, but its later syscalls are missing. report.build sets `truncated` on it.
+TRACE_LOST = b"[doubleagent] trace cut here: the evidence volume was full, later lines are lost\n"
+# What strace prints for each line it could not write. Not anchored to a line start:
+# the sample shares stderr and could put bytes in front of strace's message.
+_TRACE_WRITE_FAILED = re.compile(
+    rb"strace: /out/(trace\.[a-z]+\.\d+): No space left on device"
+)
+# Starts the part of an over-limit stdout or stderr log that was kept (its end, which is
+# what the report's stdout_tail reads); report.build sets `truncated` on it.
+LOG_CUT = b"[doubleagent] log cut here: the start was over the size limit\n"
 
 
 @dataclass(frozen=True)
@@ -102,16 +116,72 @@ def _copy_evidence(source: Path, dest: Path) -> None:
         if not _ALLOWED_EVIDENCE.fullmatch(entry.name):
             continue
         info = entry.lstat()
-        if (
-            not entry.is_file()
-            or entry.is_symlink()
-            or info.st_size > _MAX_EVIDENCE_FILE
-        ):
+        if not entry.is_file() or entry.is_symlink():
             continue
-        name = entry.name
-        target = dest / name
-        with entry.open("rb") as incoming, target.open("ab") as outgoing:
-            shutil.copyfileobj(incoming, outgoing)
+        target = dest / entry.name
+        if info.st_size <= _MAX_EVIDENCE_FILE:
+            with entry.open("rb") as incoming, target.open("ab") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+        elif entry.name.startswith("trace."):
+            target.write_bytes(_cut_middle(entry))
+        elif entry.name.endswith(".log"):
+            with target.open("ab") as outgoing:  # phases append to one log
+                outgoing.write(_keep_tail(entry))
+    _mark_lost_traces(source, dest)
+
+
+def _evidence_volume_was_full(source: Path) -> bool:
+    """Whether /out was (nearly) full: what it held, in 4 KiB pages, within 1 MiB of
+    its size. stdout.log and stderr.log are written outside it."""
+    pages = sum(
+        -(-entry.stat().st_size // 4096)
+        for entry in source.iterdir()
+        if entry.is_file() and entry.name not in ("stdout.log", "stderr.log")
+    )
+    return pages * 4096 >= podman.EVIDENCE_BYTES - 1024 * 1024
+
+
+def _mark_lost_traces(source: Path, dest: Path) -> None:
+    """End each trace strace reported it could not finish with TRACE_LOST. The sample
+    shares stderr and could print strace's message itself, so it only counts when the
+    volume really was full."""
+    stderr = source / "stderr.log"
+    if (
+        not stderr.is_file()
+        or stderr.is_symlink()
+        or not _evidence_volume_was_full(source)
+    ):
+        return
+    for name in sorted(set(_TRACE_WRITE_FAILED.findall(stderr.read_bytes()))):
+        trace = dest / name.decode()
+        if trace.is_file():
+            with trace.open("rb+") as stream:
+                stream.seek(0, os.SEEK_END)
+                if stream.tell():
+                    stream.seek(-1, os.SEEK_END)
+                    if stream.read(1) != b"\n":
+                        stream.write(b"\n")
+                stream.write(TRACE_LOST)
+
+
+def _cut_middle(path: Path) -> bytes:
+    """Whole lines from the head and tail of a file, TRACE_CUT between, within the limit."""
+    half = (_MAX_EVIDENCE_FILE - len(TRACE_CUT)) // 2
+    with path.open("rb") as stream:
+        head = stream.read(half)
+        # One byte more, so a tail that already starts a line keeps that line.
+        stream.seek(-half - 1, os.SEEK_END)
+        tail = stream.read()
+    return head[: head.rfind(b"\n") + 1] + TRACE_CUT + tail.partition(b"\n")[2]
+
+
+def _keep_tail(path: Path) -> bytes:
+    """LOG_CUT, then whole lines from the end of a file, within the limit."""
+    with path.open("rb") as stream:
+        # One byte more, so a tail that already starts a line keeps that line.
+        stream.seek(-(_MAX_EVIDENCE_FILE - len(LOG_CUT)) - 1, os.SEEK_END)
+        tail = stream.read()
+    return LOG_CUT + tail.partition(b"\n")[2]
 
 
 def prefetch_dependencies(sample: Sample) -> Path:
@@ -158,6 +228,7 @@ def _phases(sample: Sample, params: RunParams) -> tuple[str, ...]:
 
 def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
     params = params or RunParams()
+    refuse_sandbox_env(params)
     artifact = artifact_path(sample)
     run_id = f"{sample.sha256[:12]}-{params.key()}"
     RUNS.mkdir(parents=True, exist_ok=True)

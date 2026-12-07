@@ -13,6 +13,8 @@ MAX_PATTERN_CHARS = 200
 MAX_RESULTS = 50
 MAX_LINES = 200
 MAX_FILE_BYTES = 8 * 1024 * 1024
+# Longest line shown. Even at 12 JSON bytes per char a cut line fits one response.
+MAX_LINE_CHARS = 4096
 MAX_RESPONSE_BYTES = 64 * 1024
 _LIMIT_NOTICE = "[truncated: source response exceeds 65536 bytes]"
 _CONTROLS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
@@ -64,6 +66,16 @@ def display(raw: bytes) -> str:
     return _CONTROLS.sub(lambda match: f"\\x{ord(match[0]):02x}", line)
 
 
+def cut(line: str) -> str:
+    if len(line) <= MAX_LINE_CHARS:
+        return line
+    end = MAX_LINE_CHARS
+    escape = line.rfind("\\x", end - 3, end + 1)  # don't split a \xNN escape
+    if escape != -1:
+        end = escape
+    return f"{line[:end]} [cut: line has {len(line)} chars]"
+
+
 def bounded_response(rows: Iterator[str]) -> list[str]:
     # Reserve the notice and JSON envelope. Each row uses at most two extra
     # bytes for a list separator or an escaped newline in a read response.
@@ -92,7 +104,7 @@ def read(root: Path, rel: str, start: int, end: int) -> str:
         total = 0
         for total, raw in enumerate(raw_lines(path), 1):
             if start <= total <= stop:
-                yield f"{total}: {display(raw)}"
+                yield f"{total}: {cut(display(raw))}"
         if start > max(total, 1):
             raise ValueError("start beyond EOF")
         if stop < total:
@@ -113,7 +125,13 @@ def search(root: Path, pattern: str) -> list[str]:
     deadline = time.monotonic() + SEARCH_SECONDS
 
     def matches() -> Iterator[str]:
+        skipped = set()  # one row per real file, however many links point at it
         for label, path in source_files(root):
+            if path.stat().st_size > MAX_FILE_BYTES:
+                if path not in skipped:
+                    skipped.add(path)
+                    yield f"[skipped: {label} exceeds {MAX_FILE_BYTES} bytes]"
+                continue
             for number, raw in enumerate(raw_lines(path), 1):
                 line = display(raw)
                 remaining = deadline - time.monotonic()
@@ -124,7 +142,7 @@ def search(root: Path, pattern: str) -> list[str]:
                 except TimeoutError as exc:
                     raise ValueError("pattern timed out") from exc
                 if match:
-                    yield f"{label}:{number}: {line}"
+                    yield f"{label}:{number}: {cut(line)}"
 
     return bounded_response(islice(matches(), MAX_RESULTS))
 

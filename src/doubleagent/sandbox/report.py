@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ast
 import base64
+import bisect
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -26,7 +27,7 @@ from doubleagent.schemas import (
 if TYPE_CHECKING:
     from doubleagent.sandbox.runner import RawRun
 
-_EXEC = re.compile(r'^execve\("(?:[^"\\]|\\.)*", \[(.*)\) = 0(?:\s|$)')
+_EXEC = re.compile(r'^execve\("((?:[^"\\]|\\.)*)", \[(.*)\) = 0(?:\s|$)')
 # One strace-quoted argv element: the string, strace's "..." cut mark, then the separator.
 _ARG = re.compile(r'"((?:[^"\\]|\\.)*)"(\.\.\.)?(, |\])')
 _READ = re.compile(r"^(?:read|pread64|readv)\(\d+<(/[^<>]*)>.*\) = [1-9]\d*(?:\s|$)")
@@ -39,8 +40,9 @@ _SENSITIVE = (
     "/home/dev/.aws",
     "/home/dev/.config",
     "/etc/shadow",
-    "/proc/self/environ",
 )
+# strace -yy shows the resolved fd path, so /proc/self/environ reads as /proc/<pid>/environ.
+_ENVIRON = re.compile(r"/proc/(?:self|thread-self|\d+)(?:/task/\d+)?/environ")
 _PACKAGE_ROOTS = ("/tmp/sample/", "/work/sample/")
 _NOISY_WRITES = (
     "/tmp/",
@@ -50,13 +52,23 @@ _NOISY_WRITES = (
     "/home/dev/.npm/",
     "/work/npm-cache/",
     "/work/venv/",
-    "/work/app/",  # the project npm installs the sample into
     "/work/root.txt",  # da-run's package-root pointer
 )
+# Only the npm the driver starts (exec paths, not argv[0], which any process can set) and
+# its threads are npm itself; an npm the package starts may run the package's code.
+_GUARD = "/da/guard"
+_DRIVER = "/da/driver/da-run"
+_NPM = "/usr/bin/npm"
+# npm installs the sample into this project; npm's own writes there are not the package's.
+_NPM_PROJECT = "/work/app/"
 # npm reads its own config on every run; that read is not the package's.
-_OWN_READS = {("npm", "/home/dev/.npmrc")}
+_NPM_CONFIG = "/home/dev/.npmrc"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_CONNECT = re.compile(r"sin_port=htons\((\d+)\).*?inet_addr\(\"([^\"]+)\"\)")
+# Syscalls that name a destination; a connect is live when it returns 0 or EINPROGRESS.
+_CONNECT = re.compile(
+    r"^(connect|sendto|sendmsg|sendmmsg)\(.*?sin_port=htons\((\d+)\).*?"
+    r"inet_addr\(\"([^\"]+)\"\).*\) = (0|-1 EINPROGRESS)?"
+)
 _TIMESTAMP = re.compile(r"^\d\d:\d\d:\d\d\.\d+\s+")
 _SPAWN = re.compile(r"^(?:clone|clone3|fork|vfork)\(.*\) = (\d+)(?:\s|$)")
 _MAX_LINE_BYTES = 64 * 1024
@@ -193,6 +205,28 @@ def _add_bounded(values: set[str], value: str, limit: int) -> bool:
     return False
 
 
+def _keep[T](items: list[T], item: T, limit: int, rank: Callable[[T], int]) -> bool:
+    """Keep the `limit` best items, lowest rank first, earlier first among equals.
+
+    Return whether anything was dropped.
+    """
+    if len(items) >= limit and rank(item) >= rank(items[-1]):
+        return True
+    bisect.insort_right(items, item, key=rank)
+    if len(items) > limit:
+        items.pop()
+        return True
+    return False
+
+
+def _cut(report: BehaviorReport, worst_first: list[tuple[list, object]]) -> None:
+    """Remove (list, item) pairs in order until the report fits its cap."""
+    for entries, item in worst_first:
+        if len(report.model_dump_json().encode()) < _REPORT_MAX_BYTES:
+            return
+        entries.remove(item)
+
+
 def _add_canary_hit(values: set[str], value: str) -> bool:
     """Keep at least one sink/DNS hit even when file-hit noise fills the list."""
     if value in values:
@@ -212,11 +246,24 @@ def _phase(path: Path) -> str:
     return path.name.split(".")[1] if path.name.count(".") >= 2 else ""
 
 
-def _parent_pids(traces: list[Path]) -> dict[tuple[str, int], int]:
-    """Resolve strace's child pid results independently of file sort order."""
-    parents: dict[tuple[str, int], int] = {}
+def _process_tree(
+    traces: list[Path],
+) -> tuple[
+    dict[tuple[str, int], tuple[int, int]],
+    dict[tuple[str, int, int], str],
+    set[tuple[str, int]],
+]:
+    """What the in-order pass must know about other pids before it reads them.
+
+    - clones: (phase, child) -> (parent pid, execs the parent had made at the clone)
+    - exes: (phase, pid, n) -> path of that pid's n-th exec
+    - network_pids: pids that send to an address, and all their ancestors
+    """
+    clones: dict[tuple[str, int], tuple[int, int]] = {}
+    exes: dict[tuple[str, int, int], str] = {}
+    sending: set[tuple[str, int]] = set()
     for path in traces:
-        pid = _pid(path)
+        pid, phase, execs = _pid(path), _phase(path), 0
         if pid is None:
             continue
         try:
@@ -227,76 +274,102 @@ def _parent_pids(traces: list[Path]) -> dict[tuple[str, int], int]:
                     line = _syscall(
                         raw_line.decode("utf-8", errors="ignore").rstrip("\r\n")
                     )
-                    if (spawn := _SPAWN.search(line)) and len(parents) < 256:
-                        parents[(_phase(path), int(spawn.group(1)))] = pid
+                    if match := _EXEC.search(line):
+                        execs += 1
+                        if len(exes) < 1024:
+                            exes[(phase, pid, execs)] = match[1]
+                    if (spawn := _SPAWN.search(line)) and len(clones) < 256:
+                        clones[(phase, int(spawn.group(1)))] = (pid, execs)
+                    if _CONNECT.search(line):
+                        sending.add((phase, pid))
         except OSError:
             continue
-    return parents
+    network_pids: set[tuple[str, int]] = set()
+    for phase, pid in sending:
+        node: int | None = pid
+        for _ in range(64):
+            if node is None or (phase, node) in network_pids:
+                break
+            network_pids.add((phase, node))
+            clone = clones.get((phase, node))
+            node = clone[0] if clone else None
+    return clones, exes, network_pids
 
 
 def build(raw: RawRun, sample: Sample) -> BehaviorReport:
     """Parse raw trace/sink files with bounded report collections."""
     root = Path(raw.dir)
-    process_argv: list[tuple[str, int | None, list[str]]] = []
+    # Lists are kept by priority (see _keep): canary first, then network, then the rest.
+    # Entries are (rank, trace line, ...) so kept items can be listed in trace order.
+    process_argv: list[tuple[int, int, str, int | None, list[str]]] = []
     process_names: dict[tuple[str, int], str] = {}
-    sensitive: set[str] = set()
+    sensitive: list[tuple[int, int, str]] = []
     written: set[str] = set()
     hits: set[str] = set()
     network: list[NetworkEvent] = []
-    seen_network: set[tuple] = set()
-    canary_network: list[NetworkEvent] = []
+    connects: list[tuple[str, int, bool]] = []
+
+    def network_rank(event: NetworkEvent) -> int:
+        return 0 if event.canary_hit else 1 if event.bytes else 2
 
     def add_network(event: NetworkEvent) -> None:
         nonlocal truncated
-        key = (
-            event.dns,
-            event.dst,
-            event.port,
-            event.sni,
-            event.canary_hit,
-            event.payload_head,
-        )
-        if key in seen_network:
-            return
-        if len(network) + len(canary_network) >= 30:
-            truncated = True
-            if not event.canary_hit or not network:
-                return
-            removed = network.pop()
-            seen_network.discard(
-                (
-                    removed.dns,
-                    removed.dst,
-                    removed.port,
-                    removed.sni,
-                    removed.canary_hit,
-                    removed.payload_head,
-                )
-            )
-        seen_network.add(key)
-        (canary_network if event.canary_hit else network).append(event)
+        if event not in network:
+            truncated |= _keep(network, event, 30, network_rank)
 
     total_lines = 0
     truncated = False
     traces = _trace_files(root)
-    parent_pids = _parent_pids(traces)
+    clones, exes, network_pids = _process_tree(traces)
+    # Each phase's first process (lowest pid) is /da/guard, which execs the driver.
+    # ponytail: assumes pids don't wrap within a phase. The container's pid limit caps
+    # processes alive at once, not pid numbers; a wrap needs pid_max (32K-4M) forks.
+    phase_roots: dict[str, int] = {}
+    for path in traces:
+        if (root_pid := _pid(path)) is not None:
+            phase_roots.setdefault(_phase(path), root_pid)
 
-    def name_of(phase: str, pid: int | None) -> str | None:
-        """argv[0] of the process, walking up clones: threads never exec themselves."""
-        for _ in range(16):
-            if pid is None or (phase, pid) in process_names:
-                return process_names.get((phase, pid)) if pid is not None else None
-            pid = parent_pids.get((phase, pid))
+    def running(phase: str, pid: int | None, execs: int) -> tuple[str, int, int] | None:
+        """The exec a syscall runs under: the pid's own latest one, else the one its
+        parent was running when it cloned this pid."""
+        for _ in range(64):
+            if pid is None:
+                return None
+            if execs:
+                return (phase, pid, execs)
+            clone = clones.get((phase, pid))
+            if clone is None:
+                return None
+            pid, execs = clone
         return None
+
+    def by_driver_npm(phase: str, pid: int | None, execs: int) -> bool:
+        """Whether the syscall is made by the npm the phase's own driver started (the
+        da-run that the root /da/guard exec'd), or by a thread of that npm."""
+        run = running(phase, pid, execs)
+        if run is None or exes.get(run) != _NPM:
+            return False
+        driver = running(phase, run[1], run[2] - 1)
+        if driver is None or exes.get(driver) != _DRIVER:
+            return False
+        guard = running(phase, driver[1], driver[2] - 1)
+        return (
+            guard is not None
+            and guard == (phase, phase_roots.get(phase), 1)
+            and exes.get(guard) == _GUARD
+        )
 
     for path in traces:
         pid = _pid(path)
         phase = _phase(path)
+        execs = 0  # this pid's execs so far
         try:
             with path.open("rb") as stream:
                 for raw_line in _iter_lines(stream):
                     total_lines += 1
-                    if raw_line is None:
+                    if raw_line is None or raw_line.startswith(
+                        b"[doubleagent] trace cut"
+                    ):
                         truncated = True
                         continue
                     line = _syscall(
@@ -305,26 +378,52 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                         )
                     )
                     if match := _EXEC.search(line):
-                        argv, cut = _argv(match.group(1))
+                        argv, cut = _argv(match.group(2))
                         truncated |= cut or len(argv) > 32
-                        if len(process_argv) < 24:
-                            process_argv.append((phase, pid, argv[:32]))
-                        else:
-                            truncated = True
+                        execs += 1
+                        rank = (
+                            0
+                            if find_canaries(" ".join(argv))
+                            else 1
+                            if (phase, pid) in network_pids
+                            else 2
+                        )
+                        truncated |= _keep(
+                            process_argv,
+                            (rank, total_lines, phase, pid, argv[:32]),
+                            24,
+                            lambda entry: entry[0],
+                        )
                         if pid is not None and argv:
                             process_names.setdefault((phase, pid), Path(argv[0]).name)
                     if match := _READ.match(line):
                         candidate = match[1]
-                        reader = name_of(phase, pid)
-                        if (reader, candidate) not in _OWN_READS and (
-                            candidate in CANARY_FILES
-                            or any(
-                                candidate == prefix
-                                or candidate.startswith(prefix + "/")
-                                for prefix in _SENSITIVE
+                        if (
+                            (
+                                candidate in CANARY_FILES
+                                or _ENVIRON.fullmatch(candidate)
+                                or any(
+                                    candidate == prefix
+                                    or candidate.startswith(prefix + "/")
+                                    for prefix in _SENSITIVE
+                                )
+                            )
+                            and all(read != candidate for *_, read in sensitive)
+                            and not (
+                                candidate == _NPM_CONFIG
+                                and by_driver_npm(phase, pid, execs)
                             )
                         ):
-                            truncated |= _add_bounded(sensitive, candidate, 30)
+                            truncated |= _keep(
+                                sensitive,
+                                (
+                                    int(candidate not in CANARY_FILES),
+                                    total_lines,
+                                    candidate,
+                                ),
+                                30,
+                                lambda entry: entry[0],
+                            )
                     if match := _WRITE.match(line):
                         path_written, args, size = match.groups()
                         if path_written.startswith(_PACKAGE_ROOTS):
@@ -333,21 +432,19 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                             _written_payload(args, int(size))
                         ):
                             truncated |= _add_canary_hit(hits, f"file:{path_written}")
-                        if not path_written.startswith(_NOISY_WRITES):
+                        if not path_written.startswith(_NOISY_WRITES) and not (
+                            path_written.startswith(_NPM_PROJECT)
+                            and by_driver_npm(phase, pid, execs)
+                        ):
                             truncated |= _add_bounded(written, path_written, 30)
                     if match := _CONNECT.search(line):
-                        port, dst = int(match.group(1)), match.group(2)
-                        add_network(
-                            NetworkEvent(
-                                dns=None,
-                                dst=dst,
-                                port=port,
-                                sni=None,
-                                bytes=0,
-                                canary_hit=False,
-                                payload_head="",
-                            )
-                        )
+                        live = match[1] == "connect" and match[4] is not None
+                        connect = (match[3], int(match[2]), live)
+                        if connect not in connects:
+                            if len(connects) < 64:
+                                connects.append(connect)
+                            else:
+                                truncated = True
         except OSError:
             truncated = True
 
@@ -370,7 +467,20 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
         except OSError:
             truncated = True
 
-    for path in _log_files(root, "sink/*.log"):
+    # One event per connection: the sink log has the name and payload, the trace the
+    # address. All names resolve to the sink, so a port's first live connect is its address.
+    dst_by_port: dict[int, str] = {}
+    for dst, port, live in connects:
+        if live:
+            dst_by_port.setdefault(port, dst)
+    names: dict[
+        str, tuple[str, bool]
+    ] = {}  # casefolded -> (name looked up, canary hit)
+    connected_names: set[str] = set()
+    # dns.log first, so connections can be matched to the names looked up.
+    for path in sorted(
+        _log_files(root, "sink/*.log"), key=lambda log: log.name != "dns.log"
+    ):
         try:
             with path.open("rb") as stream:
                 for raw_line in _iter_lines(stream, _MAX_SINK_RECORD_BYTES):
@@ -388,17 +498,13 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                         is_hit = _dns_hit(domain)
                         if is_hit:
                             truncated |= _add_canary_hit(hits, f"dns:{domain}")
-                        add_network(
-                            NetworkEvent(
-                                dns=domain,
-                                dst=None,
-                                port=None,
-                                sni=None,
-                                bytes=0,
-                                canary_hit=is_hit,
-                                payload_head="",
-                            )
-                        )
+                        key = domain.casefold()
+                        if key not in names:
+                            # Canary names are kept past the usual cap, to a hard bound.
+                            if len(names) < (512 if is_hit else 256):
+                                names[key] = (domain, is_hit)
+                            else:
+                                truncated = True
                     elif "host" in record:
                         try:
                             payload = base64.b64decode(
@@ -408,13 +514,21 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                             payload = b""
                         host = str(record.get("host") or "")
                         is_hit = bool(find_canaries(payload.decode("latin1")))
+                        port = record.get("dst_port")
+                        # The Host header may carry a port and any letter case.
+                        key = re.sub(r":\d+$", "", host).casefold()
+                        dns, name_hit = names.get(key, (None, False))
+                        if dns is not None:
+                            connected_names.add(key)
                         event = NetworkEvent(
-                            dns=None,
-                            dst=None,
-                            port=record.get("dst_port"),
+                            dns=dns,
+                            dst=dst_by_port.get(port)
+                            if isinstance(port, int)
+                            else None,
+                            port=port,
                             sni=record.get("sni"),
                             bytes=int(record.get("bytes", 0) or 0),
-                            canary_hit=is_hit,
+                            canary_hit=is_hit or name_hit,
                             payload_head=text.escape_head(payload),
                         )
                         add_network(event)
@@ -424,39 +538,75 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                             )
         except OSError:
             truncated = True
+    # Names looked up but never connected to (DNS-only exfiltration lands here).
+    for key, (domain, is_hit) in names.items():
+        if key not in connected_names:
+            add_network(
+                NetworkEvent(
+                    dns=domain,
+                    dst=dst_by_port.get(53),
+                    port=53 if 53 in dst_by_port else None,
+                    sni=None,
+                    bytes=0,
+                    canary_hit=is_hit,
+                    payload_head="",
+                )
+            )
+    # Connects the sink never logged: failed, refused or to another address. A DNS
+    # connect to an address already shown is the lookup behind a logged event.
+    shown = {(event.dst, event.port) for event in network}
+    shown_dsts = {dst for dst, _ in shown}
+    for dst, port, _ in connects:
+        if (dst, port) in shown or (port == 53 and dst in shown_dsts):
+            continue
+        shown.add((dst, port))
+        add_network(
+            NetworkEvent(
+                dns=None,
+                dst=dst,
+                port=port,
+                sni=None,
+                bytes=0,
+                canary_hit=False,
+                payload_head="",
+            )
+        )
 
+    for path in _log_files(root, "stderr.log"):
+        try:
+            # The runner keeps only the end of an over-limit log, after a marker.
+            truncated |= b"[doubleagent] log cut here" in path.read_bytes()
+        except OSError:
+            truncated = True
     stdout_paths = _log_files(root, "stdout.log")
     stdout_tail = ""
     for path in stdout_paths:
         try:
             with path.open("rb") as stream:
-                stream.seek(0, 2)
+                # The runner keeps only the end of an over-limit log, after a marker.
+                truncated |= b"[doubleagent] log cut here" in stream.read()
                 size = stream.tell()
                 stream.seek(max(0, size - 4096))
                 stdout_tail = text.escape_tail(stream.read())
         except OSError:
             truncated = True
 
-    processes = []
-    for phase, pid, argv in process_argv:
-        parent = parent_pids.get((phase, pid)) if pid is not None else None
-        processes.append(
-            ProcessEvent(
-                argv=argv,
-                parent=process_names.get((phase, parent))
-                if parent is not None
-                else None,
-            )
+    process_events: dict[int, ProcessEvent] = {}  # trace line -> event
+    for _, line_number, phase, pid, argv in process_argv:
+        clone = clones.get((phase, pid)) if pid is not None else None
+        process_events[line_number] = ProcessEvent(
+            argv=argv,
+            parent=process_names.get((phase, clone[0])) if clone else None,
         )
     report = BehaviorReport(
         run_id=raw.run_id,
         sample_id=sample.id,
         params=raw.params,
         phases=raw.phases,
-        processes=processes,
-        sensitive_reads=sorted(sensitive),
+        processes=[process_events[n] for n in sorted(process_events)],
+        sensitive_reads=[read for _, _, read in sorted(sensitive, key=lambda e: e[1])],
         files_written=sorted(written),
-        network=canary_network + network,
+        network=network,
         env_reads=env_reads,
         canary_hits=sorted(hits),
         stdout_tail=stdout_tail,
@@ -467,21 +617,28 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
     # Retain evidence for both rule classes as lower priority detail is dropped.
     if len(report.model_dump_json().encode()) >= _REPORT_MAX_BYTES:
         report.truncated = True
-        for entries in (
-            report.files_written,
-            report.env_reads,
-            report.sensitive_reads,
-            report.processes,
-            report.network,
-        ):
-            keep = 1 if entries is report.network and canary_network else 0
-            while (
-                len(entries) > keep
-                and len(report.model_dump_json().encode()) >= _REPORT_MAX_BYTES
-            ):
-                entries.pop()
+        # Cut the least important items first, across lists: plain processes, other
+        # sensitive reads, env reads, writes, network without a canary. Canary and
+        # network evidence goes last; a leading canary network event always stays.
+        processes = [(rank, process_events[n]) for rank, n, *_ in process_argv[::-1]]
+        reads = [(rank, read) for rank, _, read in sensitive[::-1]]
+        canary_network = [e for e in report.network[1:] if e.canary_hit][::-1]
+        _cut(
+            report,
+            [(report.processes, event) for rank, event in processes if rank == 2]
+            + [(report.sensitive_reads, read) for rank, read in reads if rank == 1]
+            + [(report.env_reads, key) for key in report.env_reads[::-1]]
+            + [(report.files_written, path) for path in report.files_written[::-1]]
+            + [(report.network, e) for e in report.network[::-1] if not e.canary_hit],
+        )
         if len(report.model_dump_json().encode()) >= _REPORT_MAX_BYTES:
             report.stdout_tail = ""
+        _cut(
+            report,
+            [(report.processes, event) for rank, event in processes if rank < 2]
+            + [(report.sensitive_reads, read) for rank, read in reads if rank == 0]
+            + [(report.network, event) for event in canary_network],
+        )
         while len(report.model_dump_json().encode()) >= _REPORT_MAX_BYTES:
             removable = next(
                 (

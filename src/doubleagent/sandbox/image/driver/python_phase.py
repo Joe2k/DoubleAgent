@@ -20,6 +20,7 @@ def main(phase, root, name):
         local = [importlib.metadata.distribution(name)]
     if not local:
         raise ValueError("no installed distribution for this artifact")
+    code = 0  # the first failing console script's exit code
     for dist in local:
         if phase == "import":
             names = (dist.read_text("top_level.txt") or "").splitlines()
@@ -42,13 +43,19 @@ def main(phase, root, name):
                     entry.group == "console_scripts"
                     and Path(entry.name).name == entry.name
                 ):
-                    subprocess.run(
-                        [str(Path(sys.executable).parent / entry.name), "--help"],
-                        check=True,
-                        cwd=root,
-                        env=os.environ,
-                    )
+                    # One failing script must not stop the rest; the phase still fails.
+                    try:
+                        result = subprocess.run(
+                            [str(Path(sys.executable).parent / entry.name), "--help"],
+                            check=False,
+                            cwd=root,
+                            env=os.environ,
+                        ).returncode
+                    except OSError:  # e.g. an earlier script deleted this one
+                        result = 126
+                    code = code or result
+    return code
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    sys.exit(main(*sys.argv[1:]))

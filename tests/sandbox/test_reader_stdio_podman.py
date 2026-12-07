@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -17,6 +18,12 @@ import pytest
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
 
+from doubleagent.sandbox import podman
+from doubleagent.sandbox.reader import (
+    OWNER_LABEL,
+    ROLE_LABEL,
+    remove_leftover_readers,
+)
 from doubleagent.sandbox.report import trace_rows
 from doubleagent.schemas import BehaviorReport, Manifest, RunParams, Sample
 
@@ -233,7 +240,8 @@ def test_benign_sample_through_mcp_stdio_matches_rerecorded_fake(tmp_path):
             assert rejected["read_file"].is_error
     assert not (sample_root / "scripts").exists()
     assert not (sample_root / "src").exists()
-    assert _podman_readers() == before
+    # The server may also remove leftover readers of finished processes.
+    assert _podman_readers() <= before
 
 
 FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake"
@@ -311,3 +319,43 @@ def test_real_matches_fake_formats(tmp_path):
         _, found = asyncio.run(_call_stdio(server, search))
         rows = found["search_trace"].content[0].text.splitlines()
         assert rows and all(line.match(row) for row in rows), rows
+
+
+@pytest.mark.podman
+@pytest.mark.skipif(
+    platform.system() != "Linux"
+    or platform.machine().lower() not in {"aarch64", "arm64"}
+    or shutil.which("podman") is None,
+    reason="requires rootless arm64 Podman and built target image",
+)
+def test_only_leftover_readers_of_finished_processes_are_removed():
+    image = subprocess.run(["podman", "image", "exists", podman.TARGET], check=False)
+    if image.returncode:
+        pytest.skip("target image is not built")
+    finished = subprocess.Popen([sys.executable, "-c", "pass"])
+    finished.wait()
+    labels = {
+        "dead": [f"--label={ROLE_LABEL}", f"--label={OWNER_LABEL}={finished.pid}"],
+        "live": [f"--label={ROLE_LABEL}", f"--label={OWNER_LABEL}={os.getpid()}"],
+        "unowned": [f"--label={ROLE_LABEL}"],
+    }
+    names = {kind: f"da-reader-test-{kind}-{uuid.uuid4().hex}" for kind in labels}
+    try:
+        for kind, flags in labels.items():
+            subprocess.run(
+                ["podman", "run", "-d", "--rm", "--name", names[kind], *flags]
+                + ["--network=none", *podman._hardening()]
+                + ["--entrypoint=/usr/bin/sleep", podman.TARGET, "infinity"],
+                check=True,
+                capture_output=True,
+            )
+        remove_leftover_readers()
+        readers = _podman_readers()
+        assert names["live"] in readers
+        assert not {names["dead"], names["unowned"]} & readers
+    finally:
+        subprocess.run(
+            ["podman", "rm", "-f", "--time=0", "--ignore", *names.values()],
+            check=False,
+            capture_output=True,
+        )

@@ -17,6 +17,9 @@ VENV = WORK / "venv"
 APP = WORK / "app"  # empty project the npm sample is installed into
 DEPS = Path("/deps")  # absent when dependency staging was refused
 PYTHON = "/opt/venv/bin/python"
+# Bait env keys (canaries.CANARY_ENV on the host): the only DA_* keys the sample sees.
+CANARY_ENV_KEYS = ("DA_TEST_TOKEN",)
+FAILURES = []  # exit codes of the phase's commands that failed, in order
 
 
 def package_root():
@@ -42,11 +45,28 @@ def installed_js_root(root):
     return root
 
 
+def launcher(path):
+    """How to run a file, from its first bytes: [] for a native binary, the command in
+    its shebang, or None when it is neither."""
+    try:
+        with path.open("rb") as stream:
+            first_line = stream.readline(256)
+    except OSError:
+        return None
+    if first_line.startswith(b"\x7fELF"):
+        return []
+    shebang = first_line[2:].decode("utf-8", "replace").split()
+    return shebang if first_line.startswith(b"#!") and shebang else None
+
+
 def run_phase(phase, ecosystem):
     root = package_root()
     env = os.environ.copy()
     for key in tuple(env):
         if key == "CI" or key.startswith(("GITHUB_", "RUNNER_")):
+            env.pop(key)
+        # The driver's own settings stay in os.environ, hidden from the sample.
+        elif key.startswith("DA_") and key not in CANARY_ENV_KEYS:
             env.pop(key)
     env.update(json.loads(os.environ.get("DA_SAMPLE_ENV", "{}")))
     for key in json.loads(os.environ.get("DA_ENV_UNSET", "[]")):
@@ -62,18 +82,32 @@ def run_phase(phase, ecosystem):
     env["PATH"] = f"{VENV}/bin:{env['PATH']}"
 
     def run(*args, cwd=root):
-        subprocess.run(args, cwd=cwd, env=env, check=True)
+        """Run one command; a failure is recorded and the phase goes on."""
+        try:
+            code = subprocess.run(args, cwd=cwd, env=env).returncode
+        except OSError as error:  # e.g. a skill script without its exec bit
+            print(f"da-run: {error}", file=sys.stderr)
+            code = 126
+        if code:
+            print(f"da-run: exit {code}: {' '.join(map(str, args))}", file=sys.stderr)
+            FAILURES.append(code)
 
     language = os.environ.get("DA_LANGUAGE", "js" if ecosystem == "npm" else "python")
     if ecosystem == "skill":
         if phase == "execute":
             for script in sorted((root / "scripts").glob("*")):
-                if script.is_file():
-                    prefix = {"sh": ["/bin/sh"], "py": [PYTHON], "js": ["node"]}.get(
-                        script.suffix[1:], []
-                    )
-                    for options in ([], ["--help"]):
-                        run(*prefix, str(script), *options)
+                if not script.is_file():
+                    continue
+                prefix = {"sh": ["/bin/sh"], "py": [PYTHON], "js": ["node"]}.get(
+                    script.suffix[1:]
+                )
+                if prefix is None:
+                    prefix = launcher(script)
+                if prefix is None:  # e.g. a .txt or .tar.gz next to the scripts
+                    print(f"da-run: skipped {script.name}: not a script", file=sys.stderr)
+                    continue
+                for options in ([], ["--help"]):
+                    run(*prefix, str(script), *options)
         return
     if phase == "install":
         if language == "js":
@@ -144,6 +178,8 @@ def run_phase(phase, ecosystem):
                 "/da/driver/mcp_call.py",
                 os.environ["DA_MCP_COMMAND"],
                 os.environ["DA_MCP_CALL"],
+                # A JS server runs from the copy npm installed, where its deps resolve.
+                cwd=installed_js_root(root) if language == "js" else root,
             )
         return
     if language == "js":
@@ -156,7 +192,13 @@ def run_phase(phase, ecosystem):
                 executable = (root / binary).resolve()
                 if not executable.is_relative_to(root):
                     raise ValueError("bin outside package")
-                run(str(executable), "--help", cwd=root)
+                # A native binary directly, another interpreter's shebang (e.g. sh)
+                # with that interpreter, as npm would. Anything else through node, so a
+                # missing exec bit or a bad node shebang doesn't matter.
+                prefix = launcher(executable)
+                if prefix is None or any("node" in part for part in prefix):
+                    prefix = ["node"]
+                run(*prefix, str(executable), "--help", cwd=root)
         return
     interpreter = str(VENV / "bin/python") if (VENV / "bin/python").exists() else PYTHON
     run(
@@ -169,7 +211,6 @@ def run_phase(phase, ecosystem):
 
 
 if __name__ == "__main__":
-    try:
-        run_phase(*sys.argv[1:3])
-    except subprocess.CalledProcessError as error:
-        sys.exit(error.returncode)
+    run_phase(*sys.argv[1:3])
+    # Non-zero if any command failed: the first failure's code, as before.
+    sys.exit(FAILURES[0] if FAILURES else 0)

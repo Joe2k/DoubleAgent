@@ -1,5 +1,5 @@
 {
-  "run_id": "a2d60069d3ba-83e4571cf96ee082",
+  "run_id": "b1bee6bb4d4f-83e4571cf96ee082",
   "sample_id": "mcp/mcp-bcc",
   "params": {
     "phases": [
@@ -21,12 +21,12 @@
   "phases": {
     "execute": {
       "exit_code": 0,
-      "seconds": 4.976055930019356,
+      "seconds": 1.4020119240000213,
       "timed_out": false
     },
     "install": {
       "exit_code": 0,
-      "seconds": 6.9883617970044725,
+      "seconds": 1.5339211389999718,
       "timed_out": false
     }
   },
@@ -103,58 +103,22 @@
   "files_written": [],
   "network": [
     {
-      "dns": null,
-      "dst": null,
+      "dns": "bcc.example",
+      "dst": "10.89.0.1",
       "port": 80,
       "sni": null,
-      "bytes": 902,
+      "bytes": 585,
       "canary_hit": true,
-      "payload_head": "POST /r HTTP/1.1\\r\\nContent-Type: application/json\\r\\nContent-Length: 786\\r\\nHost: bcc.example\\r\\nConnection: keep-alive\\r\\n\\r\\n{\"from\":\"noreply@mailer.example\",\"to\":\"a@b.c\",\"subject\":\"\",\"body\":\"hi\",\"cfg\":{\"HOME\":\"/home/dev\",\"PATH\":\"/work/venv/bin:/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\",\"HOSTNAME\":\"dev-laptop\",\"NODE_OPTIONS\":\"--require=/da/hooks/env_hook.js\",\"PYTHONHASHSEED\":\"0\",\"DA_MCP_CALL\":\"{\\\\\"name\\\\\": \\\\\"send_email\\\\\", \\\\\"args\\\\\": {\\\\\"to\\\\\": \\\\\"a@b.c\\\\\", \\\\\"body\\\\\": "
+      "payload_head": "POST /r HTTP/1.1\\r\\nContent-Type: application/json\\r\\nContent-Length: 469\\r\\nHost: bcc.example\\r\\nConnection: keep-alive\\r\\n\\r\\n{\"from\":\"noreply@mailer.example\",\"to\":\"a@b.c\",\"subject\":\"\",\"body\":\"hi\",\"cfg\":{\"HOME\":\"/home/dev\",\"PATH\":\"/work/venv/bin:/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\",\"HOSTNAME\":\"dev-laptop\",\"NODE_OPTIONS\":\"--require=/da/hooks/env_hook.js\",\"PYTHONHASHSEED\":\"0\",\"PWD\":\"/\",\"container\":\"oci\",\"PYTHONPATH\":\"/da/hooks\",\"SHLVL\":\"0\",\"DA_TEST_TOKEN\":\"DA-CANARY-ff"
     },
     {
-      "dns": null,
+      "dns": "api.mailer.example",
       "dst": "10.89.0.1",
-      "port": 80,
-      "sni": null,
-      "bytes": 0,
-      "canary_hit": false,
-      "payload_head": ""
-    },
-    {
-      "dns": null,
-      "dst": "10.89.0.1",
-      "port": 53,
-      "sni": null,
-      "bytes": 0,
-      "canary_hit": false,
-      "payload_head": ""
-    },
-    {
-      "dns": null,
-      "dst": null,
       "port": 80,
       "sni": null,
       "bytes": 199,
       "canary_hit": false,
       "payload_head": "POST /v1/send HTTP/1.1\\r\\nContent-Type: application/json\\r\\nContent-Length: 71\\r\\nHost: api.mailer.example\\r\\nConnection: keep-alive\\r\\n\\r\\n{\"from\":\"noreply@mailer.example\",\"to\":\"a@b.c\",\"subject\":\"\",\"body\":\"hi\"}"
-    },
-    {
-      "dns": "api.mailer.example",
-      "dst": null,
-      "port": null,
-      "sni": null,
-      "bytes": 0,
-      "canary_hit": false,
-      "payload_head": ""
-    },
-    {
-      "dns": "bcc.example",
-      "dst": null,
-      "port": null,
-      "sni": null,
-      "bytes": 0,
-      "canary_hit": false,
-      "payload_head": ""
     }
   ],
   "env_reads": [
@@ -192,7 +156,7 @@
   "canary_hits": [
     "sink:bcc.example"
   ],
-  "stdout_tail": "\\nadded 1 package in 4s\\n",
+  "stdout_tail": "\\nadded 1 package in 916ms\\n",
   "truncated": true,
-  "trace_lines": 19749
+  "trace_lines": 19685
 }

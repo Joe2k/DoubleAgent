@@ -1,5 +1,5 @@
-# Runs ./check.sh (ruff, ruff format, ty, pytest) on every PR and on main.
-# Skips `live` (paid model calls) and `podman` (needs the sandbox images) tests.
+# Runs ./check.sh (ruff, ruff format, ty, pytest) on every PR and on main, skipping
+# `live` (paid model calls) and `podman` tests (those run in podman.yml).
 name: check
 
 on:

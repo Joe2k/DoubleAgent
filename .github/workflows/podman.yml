@@ -1,0 +1,48 @@
+# Builds the sandbox images and runs the `podman` tests on the runner's rootless podman.
+# Only when something they cover changes: it takes ~6 minutes, and it isn't a required
+# check, so skipping it never blocks a PR.
+name: podman
+
+on:
+  pull_request:
+    paths: &covered
+      - "src/doubleagent/sandbox/**"
+      - "src/doubleagent/eval/**" # eval has podman tests too (inspection, GuardDog)
+      - "src/doubleagent/schemas.py"
+      - "tests/sandbox/**"
+      - "tests/eval/**"
+      - "tests/fixtures/**"
+      - "tests/test_sandbox_observed.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/podman.yml"
+  push:
+    branches: [main]
+    paths: *covered
+
+permissions:
+  contents: read
+
+concurrency:
+  group: podman-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  podman:
+    runs-on: ubuntu-24.04-arm # arm64, like the sandbox VM
+    timeout-minutes: 30
+    env:
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked
+      # Fails the job if podman is missing (the tests would only skip).
+      - run: podman info --format 'rootless={{.Host.Security.Rootless}} {{.Host.CgroupControllers}}'
+      - run: uv run python -c "from doubleagent.sandbox.podman import build_images; build_images()"
+      - run: uv run pytest -q -rs -m "podman and not live" tests

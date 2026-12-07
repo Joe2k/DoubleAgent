@@ -328,3 +328,115 @@ Agents review fixes:
   from `specialists.py` to `agents/graph.py`.
 - Kept: the private `mcp.client._memory` import. mcp 2.x has no public in-memory transport Strands accepts; the
   version is pinned and the tool tests would catch a breaking upgrade.
+
+## 2026-12-05 — S1 follow-ups (issue #31)
+
+`find_canaries` also rejoins base64 that is wrapped across lines (GNU `base64` wraps at 76),
+whether the breaks are real or strace's escaped `\n`; 113 of 420 wrapped cases were missed
+before, none now. The bait files hold realistic content around each marker (an AWS
+credentials file, an OpenSSH key, a Chrome `Login Data` SQLite file, an `.npmrc` with an
+`_authToken`); the marker set is unchanged and `CANARIES` no longer depends on the marker
+being the last word. Each text bait's marker starts in its first 100 bytes, so a copy
+still shows it inside strace's 256-byte window; the AWS one is the access key id at byte
+30, so the npm stealer's upload shows it even after its HTTP header. Known gap: `Login Data`'s marker (byte
+4041 of the SQLite page) is past strace's 256-byte window and past the 4 KiB head the sink
+keeps after 16 MiB of conn.log, so a copy or upload of it is seen only through its
+sensitive read. The sink answers SMTP (220, EHLO with AUTH PLAIN, DATA) so mail clients
+send the body. conn.log keeps 64 KiB per connection for the first 16 MiB, then 4 KiB per
+connection, and stops at 32 MiB; connections past the cap are dropped without a mark. The
+logged Host and SNI are cut to 255 chars, so a long Host can't push a record past the
+report's 96 KiB record limit. dns.log keeps its 16 MiB cap; past it lookups are still
+answered, just not logged. Left for the podman VM: the mount test, and checking that npm's
+read of the `.npmrc` token causes no canary hit on benign installs. The recorded fixtures
+still show the old one-line bait.
+
+## 2026-12-05 — S2 follow-ups (issue #32)
+
+A trace file over 16 MiB keeps whole lines from its start and end with a `[doubleagent]
+trace cut` line between them, and the report sets `truncated`. Accepted limit: a sample
+can pad its trace so some syscalls land in the cut middle. `env_set` / `env_unset` can no
+longer change what the sandbox controls: `PATH`, `HOME`, `NODE_OPTIONS`, `NODE_PATH` and
+the prefixes `LD_`, `FAKETIME`, `DA_`, `NPM_CONFIG_`, `PIP_`, `PYTHON` (any case), and a
+canary may be unset but not set. Both backends refuse with `BadRequest` naming the key, so
+an agent sees why. `NODE_ENV`, `CI`, `GITHUB_*` and `RUNNER_*` stay settable as
+experiments. Left for the podman VM: script failures, `node <bin>`, hiding `DA_*`, and
+running the renamed `test_followup_isolated_and_cached`.
+
+## 2026-12-05 — S3 follow-ups (issue #33)
+
+When the report must cut items, it keeps the important ones: plain processes go first,
+then non-canary sensitive reads, env reads, writes, non-canary network and `stdout_tail`;
+then processes that touch the network or carry a canary in argv, then canary-file reads,
+then canary network events (the first canary network event always stays). Lists
+stay in trace order; `network` stays canary-first. `/proc/<pid>/environ` (and task and
+thread-self paths) count as sensitive. Network events are one per connection with `dns`
+and `dst` joined from the sink log (the recorded stealer run goes from 4 events to 1), and
+`sendto`/`sendmsg` destinations count. Canary DNS names survive the name cap. npm's own
+writes under `/work/app` and its `.npmrc` read are dropped only for the npm the phase's
+own driver started (npm <- `/da/driver/da-run` <- `/da/guard`, the phase's first
+process); an npm or driver started by the package is reported. The fake fixtures were
+recorded with the old builder and need re-recording in the podman VM.
+
+## 2026-12-05 — S4 follow-ups (issue #34)
+
+`search_source` skips a file over 8 MiB with one `[skipped: ...]` row per real file
+(symlinks to it don't add rows) instead of failing for the whole sample. Lines over 4096
+chars keep their real start plus `[cut: line has N chars]` in `read_file` and
+`search_source`, never splitting a `\xNN` escape; search still matches the full line. The
+fake backend gives the same text, and the tool descriptions explain both marks. Known
+gaps: text past char 4096 of a line can't be quoted, and the fake has no 64 KiB response
+cap. Left for the podman VM: reader container cleanup.
+
+## 2026-12-06 — Follow-ups verified in a local Lima VM (issues #31-#34)
+
+Set up on an Apple Silicon Mac: `limactl start --name=da template:podman` (Fedora 45,
+aarch64, rootless podman 6.2.1, cgroup v2 with cpu/memory/pids, ptrace_scope 1), only the
+repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktrees held
+`flock /tmp/da-vm.lock` because the image tags are shared, and each worktree used its own
+`UV_PROJECT_ENVIRONMENT` so the Mac `.venv` stays untouched.
+
+- Driver (#32): skill scripts, npm bins, console scripts and MCP tool calls all run when an
+  earlier one fails; the phase exits with the first failure's code. npm bins run through
+  node, through their own shebang interpreter when it isn't node, or directly when
+  they are native binaries. Skill files that are neither a known script type nor have
+  a shebang (a `.txt`, a `.tar.gz`) are skipped. A JS MCP server runs from the copy npm
+  installed, where its deps resolve. Still open: staging takes only exact pins of
+  dependency-free packages, so servers like postmark-mcp (`^` ranges) get no deps.
+  The sample's env
+  drops the driver's `DA_*` keys except the `DA_TEST_TOKEN` canary. Known gap: a sample
+  can still read them from `/proc/<pid>/environ` of the driver (same uid); it can also spot
+  the sandbox through `TracerPid`, so this isn't worth a bigger redesign now.
+- Readers (#34): reader containers start with `--rm` and `doubleagent.role=reader` /
+  `doubleagent.owner_pid` labels. Before the first reader, leftovers whose owner process
+  is gone are removed (only ours, never a live server's); a failing cleanup is logged and
+  doesn't block reading. 50 start/close loops in the VM left nothing behind.
+- Mounts (#31): the isolation test checks every mount in `/proc/self/mountinfo` by point,
+  type and root. A throwaway run with three extra bind mounts (a host tmpfs dir on
+  `/work` and on `/dev/leak`, a home dir on `/srv/leak`) failed it, as it should.
+- Big logs: a stdout/stderr log over 16 MiB keeps its end after a marker (the report reads
+  only the tail) and sets `truncated`, instead of being dropped.
+- Full evidence volume: a 300k-syscall probe filled the 64 MiB `/out` tmpfs and strace
+  failed with ENOSPC, so the trace lost everything after that point and the head/tail cut
+  kept a fake "tail". The runner now ends each such trace with a
+  `[doubleagent] trace cut here: the evidence volume was full...` line (found by
+  `search_trace`, sets `truncated`). The sink logs are separate, so network evidence and
+  `canary_exfil` still hold. A true rolling tail would need strace to pipe its output,
+  which it can't do with `-ff`.
+- Fixtures: the recorded sha256 only matched the recording machine because deflate output
+  depends on the zlib build. `record.py` now stores files uncompressed; the fake fixtures
+  are re-recorded in the VM (new run ids) and the Mac reproduces every digest.
+- Checked in the VM: benign npm report has no `.npmrc`/`/work/app`/`file:` noise; smtplib
+  sends through DATA on 25 and 587; a 230k-line trace is cut with the marker; a DNS flood
+  stops `dns.log` at its cap while lookups still resolve; the stealer's exfil `writev`
+  shows the canary within strace's 256 bytes; `test_real_matches_fake_formats`,
+  follow-up isolation and the Python 3.12 reader tests pass.
+- Review follow-up: strace's "No space left on device" lines only mark a trace as lost
+  when `/out` was really full (what it held within 1 MiB of its 64 MiB). The sample
+  shares stderr, so before this it could print the line and get `truncated` on a run
+  that lost nothing. The VM probe that fills `/out` still gets the mark (64.0 MiB used).
+  The podman CI job moved to `podman.yml` and runs only when sandbox, eval, schema or
+  dependency files change; it isn't a required check, so skipping it blocks nothing.
+- The occasional "could not export container evidence" with no reason was podman `cp`
+  dying of SIGPIPE: Python's tar reader stops at the first end block, and when that block
+  ends a 10 KiB record we closed the pipe before podman wrote the second one. The export
+  now reads to EOF before closing.

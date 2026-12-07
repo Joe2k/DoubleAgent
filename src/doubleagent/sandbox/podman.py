@@ -17,6 +17,7 @@ from doubleagent.sandbox.observed import require_rootless_podman
 PACKAGE = Path(__file__).parent
 TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
+EVIDENCE_BYTES = 64 * 1024 * 1024  # each phase's /out volume
 
 
 class PodmanError(RuntimeError):
@@ -134,7 +135,7 @@ def run_container(
     inputs: dict[str, Path] | None = None,
     work_volume: str | None = None,
 ) -> ContainerResult:
-    with scratch_volume(64) as evidence_volume:
+    with scratch_volume(EVIDENCE_BYTES // 1024**2) as evidence_volume:
         try:
             return _execute(
                 image,
@@ -155,9 +156,14 @@ def run_container(
 def _export_output(volume: str, out_dir: Path) -> None:
     """Copy regular, top-level evidence after the target has stopped."""
     holder = volume.replace("da-work-", "da-holder-", 1)
-    with subprocess.Popen(
-        ["podman", "cp", f"{holder}:/scratch/.", "-"], stdout=subprocess.PIPE
-    ) as copy:
+    with (
+        tempfile.TemporaryFile() as errors,  # a file, so a chatty podman can't block
+        subprocess.Popen(
+            ["podman", "cp", f"{holder}:/scratch/.", "-"],
+            stdout=subprocess.PIPE,
+            stderr=errors,
+        ) as copy,
+    ):
         assert copy.stdout is not None
         total = 0
         with tarfile.open(fileobj=copy.stdout, mode="r|") as archive:
@@ -176,9 +182,14 @@ def _export_output(volume: str, out_dir: Path) -> None:
                 if data is not None:
                     with data, (out_dir / name.name).open("xb") as output:
                         shutil.copyfileobj(data, output)
+        # tarfile stops at the first end block; podman dies of SIGPIPE if the rest is unread.
+        while copy.stdout.read(65536):
+            pass
         copy.stdout.close()
         if copy.wait(timeout=15):
-            raise RuntimeError("could not export container evidence")
+            errors.seek(0)
+            reason = errors.read(1024).decode("utf-8", "replace").strip()
+            raise RuntimeError(f"could not export container evidence: {reason}")
 
 
 def _execute(

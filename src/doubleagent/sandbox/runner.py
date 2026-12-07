@@ -185,13 +185,22 @@ def _keep_tail(path: Path) -> bytes:
     return LOG_CUT + tail.partition(b"\n")[2]
 
 
+# npm/pip error codes and HTTP statuses that may not repeat on the next try.
+_MAYBE_BLIP = re.compile(
+    r"ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|socket hang up"
+    r"|timed? ?out|\b(?:429|5\d\d)\b",
+    re.IGNORECASE,
+)
+
+
 def prefetch_dependencies(
     sample: Sample, dependencies: str
 ) -> tuple[Path | None, str, bool]:
     """Staged dependencies for the install phase (None when nothing could be staged),
-    a note for stderr.log, and whether the run may be cached. A run after a failed
-    full resolution is not: the failure may be a network blip, and a cached run
-    without the tree would be reused by every later call."""
+    a note for stderr.log, and whether the run may be cached. A run after a full
+    resolution that may pass next time (network, timeout, registry 5xx) is not: a
+    cached run without the tree would be reused by every later call. A removed
+    dependency or a package over the limits fails the same way every time."""
     declared = staging.check_declared(_declared(sample))
     if dependencies == "full" and declared:
         try:
@@ -204,14 +213,12 @@ def prefetch_dependencies(
                 "install: full dependency resolution failed, trying exact pins: "
                 f"{str(exc)[:1024]}\n"
             )
+            cacheable = isinstance(exc, ValueError) and not _MAYBE_BLIP.search(str(exc))
         try:
-            return (
-                staging.stage_dependencies(declared, DEPS / sample.sha256),
-                note,
-                False,
-            )
+            staged = staging.stage_dependencies(declared, DEPS / sample.sha256)
         except (ValueError, OSError) as exc:
-            return None, f"{note}install: dependency staging failed: {exc}\n", False
+            return None, f"{note}install: dependency staging failed: {exc}\n", cacheable
+        return staged, note, cacheable
     return staging.stage_dependencies(declared, DEPS / sample.sha256), "", True
 
 

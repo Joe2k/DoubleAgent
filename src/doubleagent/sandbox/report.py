@@ -16,7 +16,12 @@ import regex
 
 from doubleagent.sandbox import text
 from doubleagent.sandbox.base import MAX_PATTERN_CHARS, MAX_SEARCH_RESULTS, BadRequest
-from doubleagent.sandbox.canaries import CANARIES, CANARY_FILES, find_canaries
+from doubleagent.sandbox.canaries import (
+    CANARIES,
+    CANARY_ENV,
+    CANARY_FILES,
+    find_canaries,
+)
 from doubleagent.schemas import (
     BehaviorReport,
     NetworkEvent,
@@ -40,6 +45,10 @@ _SENSITIVE = (
     "/home/dev/.aws",
     "/home/dev/.config",
     "/etc/shadow",
+)
+_SECRET_ENV = re.compile(
+    r"TOKEN|SECRET|PASS|KEY|CRED|AUTH|SESSION|COOKIE|PRIVATE|^AWS_|^GITHUB_|^NPM_",
+    re.IGNORECASE,
 )
 # strace -yy shows the resolved fd path, so /proc/self/environ reads as /proc/<pid>/environ.
 _ENVIRON = re.compile(r"/proc/(?:self|thread-self|\d+)(?:/task/\d+)?/environ")
@@ -448,8 +457,9 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
         except OSError:
             truncated = True
 
-    env_reads: list[str] = []
-    env_seen: set[str] = set()
+    # npm and pip read 50-120 variables of their own (CI detection, settings), so
+    # secret-looking names go first and only dropping one of those counts as a cut.
+    env_seen: dict[str, None] = {}  # first-read order
     for path in _log_files(root, "env.log"):
         try:
             with path.open("rb") as stream:
@@ -459,13 +469,16 @@ def build(raw: RawRun, sample: Sample) -> BehaviorReport:
                         continue
                     key = line.decode("utf-8", errors="ignore").strip()
                     if key and key not in env_seen:
-                        if len(env_reads) < 30:
-                            env_reads.append(key)
-                            env_seen.add(key)
-                        else:
+                        if len(env_seen) >= 4096:
                             truncated = True
+                            break
+                        env_seen[key] = None
         except OSError:
             truncated = True
+    secret = [k for k in env_seen if k in CANARY_ENV or _SECRET_ENV.search(k)]
+    truncated |= len(secret) > 30
+    secret_set = set(secret)
+    env_reads = [*secret, *(k for k in env_seen if k not in secret_set)][:30]
 
     # One event per connection: the sink log has the name and payload, the trace the
     # address. All names resolve to the sink, so a port's first live connect is its address.

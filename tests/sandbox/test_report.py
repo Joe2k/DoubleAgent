@@ -553,3 +553,19 @@ def test_npm_started_by_a_nested_driver_is_reported(tmp_path):
     report = report_for(tmp_path)
     assert report.files_written == ["/work/app/node_modules/other/index.js"]
     assert report.sensitive_reads == ["/home/dev/.npmrc"]
+
+
+def test_secret_env_reads_outrank_tool_noise(tmp_path):
+    """npm and pip read 50-120 env vars of their own (CI detection, settings). Those
+    must neither push out the secrets a package reads nor mark every report cut."""
+    noise = [f"CI_VENDOR_{n}" for n in range(120)]
+    secrets = ["AWS_SECRET_ACCESS_KEY", "NPM_TOKEN", *CANARY_ENV]
+    (tmp_path / "env.log").write_text("\n".join([*noise, *secrets]) + "\n")
+    report = report_for(tmp_path)
+    assert set(secrets) <= set(report.env_reads)
+    assert len(report.env_reads) <= 30
+    assert not report.truncated  # only tool noise was left out
+
+    many = [f"SERVICE_{n}_TOKEN" for n in range(40)]
+    (tmp_path / "env.log").write_text("\n".join(many) + "\n")
+    assert report_for(tmp_path).truncated  # secret-looking reads were dropped

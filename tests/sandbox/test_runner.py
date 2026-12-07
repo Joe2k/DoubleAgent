@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -185,6 +186,33 @@ def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch)
     assert path is None and not cacheable
     assert "registry unreachable" in note
     assert "dependency staging failed: only pinned" in note
+
+
+@pytest.mark.parametrize(
+    ("error", "cacheable"),
+    [
+        # Same answer every time: a removed dependency, a package over the limits.
+        (ValueError("resolver failed: npm error code ETARGET"), True),
+        (ValueError("registry response exceeds size limit"), True),
+        # Maybe a blip: retry on the next run.
+        (ValueError("resolver failed: npm error code ETIMEDOUT"), False),
+        (ValueError("resolver failed: HTTP 503 from registry"), False),
+        (OSError("connection reset"), False),
+        (subprocess.TimeoutExpired("npm", 180), False),
+    ],
+)
+def test_only_a_failure_that_may_pass_next_time_skips_the_cache(
+    tmp_path, monkeypatch, error, cacheable
+):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_declared", lambda _s: DECLARED)
+
+    def failing(*_):
+        raise error
+
+    monkeypatch.setattr(runner, "resolve_dependencies", failing)
+    monkeypatch.setattr(runner.staging, "stage_dependencies", lambda *_: tmp_path)
+    assert runner.prefetch_dependencies(fixture, "full")[2] is cacheable
 
 
 def test_run_after_a_failed_full_resolution_is_not_cached(
@@ -620,6 +648,28 @@ def test_driver_installs_a_resolved_tree_from_its_lockfile(tmp_path, monkeypatch
     app = tmp_path / "app"
     assert (app / "package-lock.json").read_text() == '{"packages": {}}'
     assert (app / "package.json").read_text() == '{"dependencies": {"debug": "^4"}}'
+
+
+def test_driver_skips_python_deps_when_none_could_be_staged(tmp_path, monkeypatch):
+    """A dependency that can't be staged (e.g. removed from PyPI) must not stop the
+    package itself from installing."""
+    driver, _ = load_driver(monkeypatch, tmp_path)
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    monkeypatch.setattr(driver, "DEPS", deps)
+    calls = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0),
+    )
+    driver.run_phase("install", "pypi")
+    assert "--no-deps" in calls[-1]
+
+    (deps / "rich-13.9.4-py3-none-any.whl").write_bytes(b"wheel")
+    calls.clear()
+    driver.run_phase("install", "pypi")
+    assert "--no-deps" not in calls[-1]
 
 
 def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):

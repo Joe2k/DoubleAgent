@@ -19,6 +19,11 @@ def declared(root, language):
     if language == "js":
         manifest = json.loads((root / "package.json").read_text())
         found = {}
+        # npm installs required peers too (e.g. a plugin's host package).
+        meta = manifest.get("peerDependenciesMeta") or {}
+        for name, spec in (manifest.get("peerDependencies") or {}).items():
+            if not (isinstance(meta.get(name), dict) and meta[name].get("optional")):
+                found[name] = (spec, False)
         for field in ("dependencies", "optionalDependencies"):
             for name, spec in (manifest.get(field) or {}).items():
                 found[name] = (spec, field == "optionalDependencies")
@@ -41,7 +46,15 @@ def declared(root, language):
             .get("project", {})
             .get("dependencies", [])
         )
-    for record in root.glob("*.dist-info/METADATA"):
+    # Old sdists declare deps in setup.py; the sdist ships them as metadata.
+    for requires in root.glob("*.egg-info/requires.txt"):
+        if requires.stat().st_size > 65536:
+            raise ValueError("requirements file too large")
+        base = ("\n" + requires.read_text()).split("\n[", 1)[0]  # sections are extras
+        requirements.update(base.splitlines())
+    for record in [*root.glob("*.dist-info/METADATA"), root / "PKG-INFO"]:
+        if not record.is_file():
+            continue
         if record.stat().st_size > 262144:
             raise ValueError("wheel metadata too large")
         requirements.update(

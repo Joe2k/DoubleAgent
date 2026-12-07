@@ -185,7 +185,8 @@ def run_phase(phase, ecosystem):
                 "--find-links",
                 "/deps",
                 "--no-build-isolation",
-                *([] if DEPS.is_dir() else ["--no-deps"]),
+                # Nothing staged (or none could be): install the package on its own.
+                *([] if DEPS.is_dir() and any(DEPS.iterdir()) else ["--no-deps"]),
                 str(wheels[0] if wheels else root),
             )
         return

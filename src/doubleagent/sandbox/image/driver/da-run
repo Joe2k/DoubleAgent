@@ -45,6 +45,20 @@ def installed_js_root(root):
     return root
 
 
+def launcher(path):
+    """How to run a file, from its first bytes: [] for a native binary, the command in
+    its shebang, or None when it is neither."""
+    try:
+        with path.open("rb") as stream:
+            first_line = stream.readline(256)
+    except OSError:
+        return None
+    if first_line.startswith(b"\x7fELF"):
+        return []
+    shebang = first_line[2:].decode("utf-8", "replace").split()
+    return shebang if first_line.startswith(b"#!") and shebang else None
+
+
 def run_phase(phase, ecosystem):
     root = package_root()
     env = os.environ.copy()
@@ -82,12 +96,18 @@ def run_phase(phase, ecosystem):
     if ecosystem == "skill":
         if phase == "execute":
             for script in sorted((root / "scripts").glob("*")):
-                if script.is_file():
-                    prefix = {"sh": ["/bin/sh"], "py": [PYTHON], "js": ["node"]}.get(
-                        script.suffix[1:], []
-                    )
-                    for options in ([], ["--help"]):
-                        run(*prefix, str(script), *options)
+                if not script.is_file():
+                    continue
+                prefix = {"sh": ["/bin/sh"], "py": [PYTHON], "js": ["node"]}.get(
+                    script.suffix[1:]
+                )
+                if prefix is None:
+                    prefix = launcher(script)
+                if prefix is None:  # e.g. a .txt or .tar.gz next to the scripts
+                    print(f"da-run: skipped {script.name}: not a script", file=sys.stderr)
+                    continue
+                for options in ([], ["--help"]):
+                    run(*prefix, str(script), *options)
         return
     if phase == "install":
         if language == "js":
@@ -158,6 +178,8 @@ def run_phase(phase, ecosystem):
                 "/da/driver/mcp_call.py",
                 os.environ["DA_MCP_COMMAND"],
                 os.environ["DA_MCP_CALL"],
+                # A JS server runs from the copy npm installed, where its deps resolve.
+                cwd=installed_js_root(root) if language == "js" else root,
             )
         return
     if language == "js":
@@ -170,21 +192,13 @@ def run_phase(phase, ecosystem):
                 executable = (root / binary).resolve()
                 if not executable.is_relative_to(root):
                     raise ValueError("bin outside package")
-                try:
-                    with executable.open("rb") as stream:
-                        first_line = stream.readline(256)
-                except OSError:
-                    first_line = b""
-                shebang = first_line[2:].decode("utf-8", "replace").split()
-                if first_line.startswith(b"\x7fELF"):
-                    run(str(executable), "--help", cwd=root)  # a native binary
-                elif first_line.startswith(b"#!") and shebang and b"node" not in first_line:
-                    # Another interpreter's shebang (e.g. sh): run the bin with it, as
-                    # npm would, without needing the exec bit.
-                    run(*shebang, str(executable), "--help", cwd=root)
-                else:
-                    # Through node, so a missing exec bit or a bad shebang doesn't matter.
-                    run("node", str(executable), "--help", cwd=root)
+                # A native binary directly, another interpreter's shebang (e.g. sh)
+                # with that interpreter, as npm would. Anything else through node, so a
+                # missing exec bit or a bad node shebang doesn't matter.
+                prefix = launcher(executable)
+                if prefix is None or any("node" in part for part in prefix):
+                    prefix = ["node"]
+                run(*prefix, str(executable), "--help", cwd=root)
         return
     interpreter = str(VENV / "bin/python") if (VENV / "bin/python").exists() else PYTHON
     run(

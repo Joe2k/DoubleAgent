@@ -439,10 +439,33 @@ def test_driver_runs_every_skill_script_and_hides_its_own_env(tmp_path, monkeypa
     scripts.mkdir()
     (scripts / "a.sh").write_text("exit 3\n")
     (scripts / "b.sh").write_text("env | grep '^DA_' | cut -d= -f1 > seen.txt\n")
-    (scripts / "c").write_text("not executable, no known suffix\n")
+    (scripts / "c").write_text("#!/bin/sh\necho >> ran.txt\n")  # no suffix, no exec bit
+    (scripts / "notes.txt").write_text("touch ran-notes\n")  # not a script: skipped
+    (scripts / "data.tar.gz").write_bytes(b"\x1f\x8b\x08\x00")
     driver.run_phase("execute", "skill")
-    assert driver.FAILURES == [3, 3, 126, 126]
+    assert driver.FAILURES == [3, 3]
     assert (root / "seen.txt").read_text().split() == sorted(CANARY_ENV)
+    assert (root / "ran.txt").read_text() == "\n\n"  # with and without --help
+    assert not (root / "ran-notes").exists()
+
+
+def test_driver_runs_js_mcp_servers_from_the_installed_copy(tmp_path, monkeypatch):
+    """npm installed the server under /work/app with its deps; run it there."""
+    driver, root = load_driver(monkeypatch, tmp_path)
+    (root / "package.json").write_text('{"name": "srv"}')
+    installed = tmp_path / "app/node_modules/srv"
+    installed.mkdir(parents=True)
+    monkeypatch.setenv("DA_LANGUAGE", "js")
+    monkeypatch.setenv("DA_MCP_COMMAND", '["node", "index.js"]')
+    monkeypatch.setenv("DA_MCP_CALL", "null")
+    cwds = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, cwd, **kwargs: cwds.append(cwd) or SimpleNamespace(returncode=0),
+    )
+    driver.run_phase("execute", "mcp")
+    assert cwds == [installed.resolve()]
 
 
 def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):

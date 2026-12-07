@@ -398,7 +398,11 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
 - Driver (#32): skill scripts, npm bins, console scripts and MCP tool calls all run when an
   earlier one fails; the phase exits with the first failure's code. npm bins run through
   node, through their own shebang interpreter when it isn't node, or directly when
-  they are native binaries. The sample's env
+  they are native binaries. Skill files that are neither a known script type nor have
+  a shebang (a `.txt`, a `.tar.gz`) are skipped. A JS MCP server runs from the copy npm
+  installed, where its deps resolve. Still open: staging takes only exact pins of
+  dependency-free packages, so servers like postmark-mcp (`^` ranges) get no deps.
+  The sample's env
   drops the driver's `DA_*` keys except the `DA_TEST_TOKEN` canary. Known gap: a sample
   can still read them from `/proc/<pid>/environ` of the driver (same uid); it can also spot
   the sandbox through `TracerPid`, so this isn't worth a bigger redesign now.

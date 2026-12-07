@@ -89,16 +89,12 @@ def _fingerprint(data: dict) -> str:
 
 @functools.cache
 def _image_key() -> str:
-    """Digest of the image and sink build files: a run made by another image (a
-    changed driver, say) is rebuilt, not reused."""
+    """The built target and sink images' ids and this module's code (it holds the
+    phase command): a run made by another image or command is rebuilt, not reused."""
     digest = hashlib.sha256()
-    for folder in ("image", "sink"):
-        root = podman.PACKAGE / folder
-        for path in sorted(p for p in root.rglob("*") if p.is_file()):
-            if "__pycache__" in path.parts:
-                continue
-            digest.update(path.relative_to(podman.PACKAGE).as_posix().encode() + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    for image in (podman.TARGET, podman.SINK):
+        digest.update(podman.image_id(image).encode() + b"\0")
+    digest.update(Path(__file__).read_bytes())
     return digest.hexdigest()
 
 
@@ -204,8 +200,13 @@ def _keep_tail(path: Path) -> bytes:
 # npm/pip error codes and HTTP statuses that may not repeat on the next try.
 _MAYBE_BLIP = re.compile(
     r"ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|socket hang up"
+    # pip (urllib3) when the network is down or slow
+    r"|NewConnectionError|name resolution|Network is unreachable|Connection refused"
+    r"|Max retries exceeded|Retrying \(|ConnectTimeout|ReadTimeout|ProxyError"
+    # not a package name such as p-timeout or async-timeout
+    r"|(?<![\w-])timed? ?out\b"
     # HTTP statuses only next to HTTP words; a bare 571 may be a traceback line number.
-    r"|timed? ?out|\bE(?:429|5\d\d)\b|HTTP(?: error)? (?:429|5\d\d)"
+    r"|\bE(?:429|5\d\d)\b|HTTP(?: error)? (?:429|5\d\d)"
     r"|(?:429|5\d\d) (?:Too Many|Internal Server|Bad Gateway|Service Unavailable|Gateway)",
     re.IGNORECASE,
 )
@@ -235,6 +236,7 @@ def prefetch_dependencies(
         try:
             staged = staging.stage_dependencies(declared, DEPS / sample.sha256)
         except (ValueError, OSError) as exc:
+            cacheable = cacheable and isinstance(exc, ValueError)
             return None, f"{note}install: dependency staging failed: {exc}\n", cacheable
         return staged, note, cacheable
     return staging.stage_dependencies(declared, DEPS / sample.sha256), "", True
@@ -263,6 +265,8 @@ def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
             timeout_s=180,
         )
         resolved = output / output_name
+        if result.timed_out:
+            raise RuntimeError("resolver timed out")  # may pass next time
         if result.exit_code != 0 or not resolved.is_file():
             errors = (output / "stderr.log").read_bytes()[-1024:]
             raise ValueError(f"resolver failed: {errors.decode(errors='replace')}")

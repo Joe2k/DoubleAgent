@@ -27,7 +27,7 @@ if output == "package-lock.json":
     project = Path("/tmp/resolve")
     project.mkdir()
     (project / "package.json").write_text(json.dumps(request))
-    subprocess.run(
+    code = subprocess.run(
         [
             "npm",
             "install",
@@ -42,11 +42,13 @@ if output == "package-lock.json":
         ],
         cwd=project,
         env=env,
-        check=True,
-    )
+        check=False,
+    ).returncode
+    if code:
+        sys.exit(code)  # npm's own error, not a Python traceback, reaches the host
     Path("/out", output).write_bytes((project / output).read_bytes())
 else:
-    subprocess.run(
+    code = subprocess.run(
         [
             "/opt/venv/bin/python",
             "-m",
@@ -63,5 +65,6 @@ else:
             *request,
         ],
         env=env,
-        check=True,
-    )
+        check=False,
+    ).returncode
+    sys.exit(code)  # pip's own error, not a Python traceback, reaches the host

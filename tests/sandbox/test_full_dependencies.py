@@ -1,5 +1,6 @@
 """The default box installs a sample's full dependency tree, resolved before the run."""
 
+import contextlib
 import json
 
 import pytest
@@ -91,3 +92,23 @@ def test_a_package_that_fails_to_import_still_loads_its_dependencies(
     assert raw.phases["import"].exit_code != 0  # the package itself still failed
     traces = b"".join(t.read_bytes() for t in raw.dir.glob("trace.import.*"))
     assert dependency in traces, (raw.dir / "stderr.log").read_text()
+
+
+def test_the_resolver_gets_no_bait(tmp_path, monkeypatch):
+    """It is the one container with internet: a bait ~/.npmrc or canary env would send
+    fake secrets to the real registries."""
+    calls = []
+    monkeypatch.setattr(
+        runner.podman, "_execute", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    monkeypatch.setattr(runner.podman, "_export_output", lambda *_: None)
+
+    @contextlib.contextmanager
+    def volume(*_):
+        yield "da-work-x"
+
+    monkeypatch.setattr(runner.podman, "scratch_volume", volume)
+    runner.podman.run_online("img", ["x"], out_dir=tmp_path, env={}, timeout_s=1)
+    [(args, kwargs)] = calls
+    assert kwargs == {"canaries": False}
+    assert args[3]["DA_NO_BAIT"] == "1"

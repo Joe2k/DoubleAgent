@@ -601,7 +601,13 @@ def test_search_trace_hides_the_sandbox_own_env_log(tmp_path):
         '10:00:00.000000 openat(AT_FDCWD, "/out/env.log", O_WRONLY|O_APPEND) = 17</out/env.log>\n'
         '10:00:00.000001 write(17</out/env.log>, "HOME\\n", 5) = 5\n'
         '10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4\n'
+        # The package's own write that merely names the log is still shown.
+        '10:00:00.000003 write(5<socket:[9]>, "HOME </out/env.log>", 19) = 19\n'
     )
     assert search_trace(tmp_path, "HOME|env") == [
-        f'{tmp_path.name}:3: 10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4'
+        f'{tmp_path.name}:3: 10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4',
+        (
+            f"{tmp_path.name}:4: 10:00:00.000003 write(5<socket:[9]>, "
+            '"HOME </out/env.log>", 19) = 19'
+        ),
     ]

@@ -200,6 +200,19 @@ def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch)
         (ValueError("resolver failed: npm error code ETIMEDOUT"), False),
         (ValueError("resolver failed: HTTP 503 from registry"), False),
         (ValueError("resolver failed: npm error code E503"), False),
+        # pip's own words when the network is down; they pass next time.
+        (
+            ValueError(
+                "resolver failed: WARNING: Retrying (Retry(total=4)) after connection "
+                "broken by 'NewConnectionError(': Failed to establish a new "
+                "connection: [Errno -3] Temporary failure in name resolution')'"
+            ),
+            False,
+        ),
+        (ValueError("resolver failed: [Errno 101] Network is unreachable"), False),
+        (ValueError("resolver timed out"), False),
+        # A package name with "timeout" in it is not a timeout.
+        (ValueError("resolver failed: npm error notarget p-timeout@^9"), True),
         (OSError("connection reset"), False),
         (subprocess.TimeoutExpired("npm", 180), False),
     ],

@@ -53,7 +53,12 @@ _SECRET_ENV = re.compile(  # case-sensitive: npm's own lower-case npm_config_* a
 _ENVIRON = re.compile(r"/proc/(?:self|thread-self|\d+)(?:/task/\d+)?/environ")
 # The sandbox's own logs, written from inside the sample's processes by the env hooks
 # and the MCP client; search_trace hides them so they never pass for package behavior.
-_OWN_LOGS = re.compile(r'[<"]/out/(?:env\.log|mcp_tools\.json)[>"]')
+# Only as the syscall's file (its fd or its path argument), since the package controls
+# the text after that.
+_OWN_LOGS = re.compile(
+    r"^\S+ \w+\((?:\d+</out/(?:env\.log|mcp_tools\.json)>"
+    r'|[^,"]*, "/out/(?:env\.log|mcp_tools\.json)")'
+)
 _PACKAGE_ROOTS = ("/tmp/sample/", "/work/sample/")
 _NOISY_WRITES = (
     "/tmp/",
@@ -164,7 +169,7 @@ def _argv(listing: str) -> tuple[list[str], bool]:
     if listing.startswith("]"):
         return [], False
     argv: list[str] = []
-    cut, pos = False, 0
+    pos = 0
     while match := _ARG.match(listing, pos):
         arg = _unquote(match[1])
         if arg is None:
@@ -172,7 +177,7 @@ def _argv(listing: str) -> tuple[list[str], bool]:
         argv.append(arg + ("..." if match[2] else ""))  # a cut string shows, not lost
         pos = match.end()
         if match[3] == "]":
-            return argv, cut
+            return argv, False
     return argv, True
 
 

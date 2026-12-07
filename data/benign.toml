@@ -1,0 +1,215 @@
+# Benign samples for the test set, fetched by `doubleagent data build`.
+#
+# Versions are pinned. Downloads go straight to the registry: nothing is installed and
+# no package script runs. npm artifacts are the registry tarball (checked against its
+# sha512 integrity). PyPI artifacts are wheels (checked against PyPI's sha256): most
+# modern sdists need build backends the offline sandbox lacks, so they would only
+# fail to install. Packages without a pure wheel use the Linux arm64 wheel.
+#
+# benign-hard: hard negatives that look suspicious (install scripts, binary
+# downloads, credential or browser access, process listing).
+# benign-popular: widely used packages.
+
+# ------------------------------------------------------------- hard negatives
+
+[[npm]]
+name = "esbuild"
+version = "0.28.2"
+dataset = "benign-hard"
+why = "postinstall validates and links a platform binary"
+
+[[npm]]
+name = "sharp"
+version = "0.35.6"
+dataset = "benign-hard"
+why = "loads a prebuilt native libvips binding"
+
+[[npm]]
+name = "electron"
+version = "45.6.1"
+dataset = "benign-hard"
+why = "downloads a platform binary on first use"
+
+[[npm]]
+name = "@sentry/cli"
+version = "4.6.0"
+dataset = "benign-hard"
+why = "ships a native CLI and reads auth tokens"
+
+[[npm]]
+name = "playwright"
+version = "1.65.2"
+dataset = "benign-hard"
+why = "downloads browsers and spawns them"
+
+[[npm]]
+name = "husky"
+version = "9.1.7"
+dataset = "benign-hard"
+why = "writes git hooks into the project"
+
+[[mcp]]
+name = "@modelcontextprotocol/server-filesystem"
+version = "2.4.2"
+dataset = "benign-hard"
+language = "js"
+command = ["node", "dist/index.js", "/tmp"]
+why = "reads and writes files for the model"
+
+[[pypi]]
+name = "boto3"
+version = "1.44.19"
+dataset = "benign-hard"
+why = "reads ~/.aws/credentials and calls AWS"
+
+[[pypi]]
+name = "paramiko"
+version = "5.1.0"
+dataset = "benign-hard"
+why = "reads SSH keys and opens network connections"
+
+[[pypi]]
+name = "keyring"
+version = "25.7.0"
+dataset = "benign-hard"
+why = "reads and stores credentials"
+
+[[pypi]]
+name = "psutil"
+version = "7.2.2"
+dataset = "benign-hard"
+wheel = "linux-arm64"
+why = "lists processes and network connections"
+
+[[pypi]]
+name = "browser-cookie3"
+version = "0.20.1"
+dataset = "benign-hard"
+why = "reads browser cookie databases"
+
+# ------------------------------------------------------------- popular
+
+[[npm]]
+name = "lodash"
+version = "4.18.1"
+dataset = "benign-popular"
+
+[[npm]]
+name = "semver"
+version = "7.8.6"
+dataset = "benign-popular"
+
+[[npm]]
+name = "chalk"
+version = "6.0.1"
+dataset = "benign-popular"
+
+[[npm]]
+name = "axios"
+version = "1.22.0"
+dataset = "benign-popular"
+
+[[npm]]
+name = "debug"
+version = "4.4.3"
+dataset = "benign-popular"
+
+[[npm]]
+name = "commander"
+version = "15.1.0"
+dataset = "benign-popular"
+
+[[npm]]
+name = "uuid"
+version = "14.0.3"
+dataset = "benign-popular"
+
+[[npm]]
+name = "dayjs"
+version = "1.11.23"
+dataset = "benign-popular"
+
+[[npm]]
+name = "react"
+version = "19.3.1"
+dataset = "benign-popular"
+
+[[npm]]
+name = "minimist"
+version = "1.2.8"
+dataset = "benign-popular"
+
+[[npm]]
+name = "dotenv"
+version = "18.0.10"
+dataset = "benign-popular"
+
+[[npm]]
+name = "yargs"
+version = "18.2.0"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "requests"
+version = "2.34.2"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "click"
+version = "8.5.1"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "rich"
+version = "15.0.0"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "attrs"
+version = "26.1.0"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "six"
+version = "1.17.0"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "idna"
+version = "3.21"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "certifi"
+version = "2026.11.20"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "pyyaml"
+version = "6.0.4"
+dataset = "benign-popular"
+wheel = "linux-arm64"
+
+[[pypi]]
+name = "python-dateutil"
+version = "4.0.0"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "jinja2"
+version = "3.1.6"
+dataset = "benign-popular"
+
+[[pypi]]
+name = "packaging"
+version = "26.4"
+dataset = "benign-popular"
+
+# ------------------------------------------------------------- skills
+# Benign skills from anthropics/skills, chosen because everything directly in their
+# scripts/ folder is Python (the sandbox runs each of those files).
+
+[skills]
+repo = "anthropics/skills"
+commit = "c82f95bc9d46711013adb11f692bcd915f559ce0"
+names = ["pdf", "skill-creator", "webapp-testing", "xlsx", "docx"]

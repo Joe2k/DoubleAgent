@@ -75,6 +75,17 @@ def main(argv: list[str] | None = None) -> None:
         "fetch", help="get a split's missing DataDog zips and check their sha256"
     )
     fetch.add_argument("--split", default="test", choices=["dev", "test", "redteam"])
+    build = data.add_parser(
+        "build",
+        help="fetch benign, MCP and skill samples into test.json; write redteam.json",
+    )
+    build.add_argument("--redteam", type=int, default=15, metavar="N")
+    build.add_argument("--seed", type=int, default=0)
+    build.add_argument(
+        "--fetch-only",
+        action="store_true",
+        help="rebuild missing artifacts from the manifests and check their sha256",
+    )
 
     args = parser.parse_args(argv)
     if args.cmd == "data":
@@ -154,8 +165,11 @@ def _sizes(text: str) -> dict[str, int]:
 
 
 def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    from doubleagent.eval import dataset, select
+    from doubleagent.eval import builders, dataset, select
 
+    if args.data_cmd == "build":
+        _data_build(parser, args, builders)
+        return
     if args.data_cmd == "freeze":
         try:
             digest = dataset.freeze(args.split, force=args.force)
@@ -177,6 +191,22 @@ def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
             cutoff=args.cutoff or select.DEFAULT_CUTOFF,
         )
     except ValueError as e:
+        parser.error(str(e))
+    for split, manifest in manifests.items():
+        print(f"{split}: {len(manifest.samples)} samples")
+
+
+def _data_build(parser: argparse.ArgumentParser, args: argparse.Namespace, builders):
+    if args.fetch_only:
+        try:
+            got = builders.fetch_built()
+        except (ValueError, OSError, builders.BuildError) as e:
+            parser.error(str(e))
+        print(f"fetched {len(got)} artifacts")
+        return
+    try:
+        manifests = builders.build_manifests(redteam=args.redteam, seed=args.seed)
+    except (ValueError, OSError, builders.BuildError) as e:
         parser.error(str(e))
     for split, manifest in manifests.items():
         print(f"{split}: {len(manifest.samples)} samples")

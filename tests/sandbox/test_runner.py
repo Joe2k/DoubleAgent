@@ -194,9 +194,12 @@ def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch)
         # Same answer every time: a removed dependency, a package over the limits.
         (ValueError("resolver failed: npm error code ETARGET"), True),
         (ValueError("registry response exceeds size limit"), True),
+        # A traceback line number is not an HTTP status.
+        (ValueError('resolver failed: File "subprocess.py", line 571, in run'), True),
         # Maybe a blip: retry on the next run.
         (ValueError("resolver failed: npm error code ETIMEDOUT"), False),
         (ValueError("resolver failed: HTTP 503 from registry"), False),
+        (ValueError("resolver failed: npm error code E503"), False),
         (OSError("connection reset"), False),
         (subprocess.TimeoutExpired("npm", 180), False),
     ],

@@ -188,7 +188,9 @@ def _keep_tail(path: Path) -> bytes:
 # npm/pip error codes and HTTP statuses that may not repeat on the next try.
 _MAYBE_BLIP = re.compile(
     r"ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|socket hang up"
-    r"|timed? ?out|\b(?:429|5\d\d)\b",
+    # HTTP statuses only next to HTTP words; a bare 571 may be a traceback line number.
+    r"|timed? ?out|\bE(?:429|5\d\d)\b|HTTP(?: error)? (?:429|5\d\d)"
+    r"|(?:429|5\d\d) (?:Too Many|Internal Server|Bad Gateway|Service Unavailable|Gateway)",
     re.IGNORECASE,
 )
 

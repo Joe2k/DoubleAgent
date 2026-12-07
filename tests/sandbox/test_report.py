@@ -566,6 +566,29 @@ def test_secret_env_reads_outrank_tool_noise(tmp_path):
     assert len(report.env_reads) <= 30
     assert not report.truncated  # only tool noise was left out
 
+    npm_own = [f"npm_config_setting_{n}" for n in range(40)]  # npm's, lower-case
+    (tmp_path / "env.log").write_text("\n".join([*npm_own, "NPM_TOKEN"]) + "\n")
+    report = report_for(tmp_path)
+    assert report.env_reads[0] == "NPM_TOKEN" and not report.truncated
+
     many = [f"SERVICE_{n}_TOKEN" for n in range(40)]
     (tmp_path / "env.log").write_text("\n".join(many) + "\n")
     assert report_for(tmp_path).truncated  # secret-looking reads were dropped
+
+
+def test_a_long_argument_cut_by_strace_shows_but_is_not_a_lost_report(tmp_path):
+    """pip runs every sdist's setup.py through a long -c script; strace keeps 256 bytes
+    of it. The cut shows as "..." in argv; only dropped arguments mark the report."""
+    script = "x" * 256
+    (tmp_path / "trace.execute.7").write_text(
+        f'10:00:00.000000 execve("/usr/bin/python", ["python", "-c", "{script}"...], '
+        "0x1 /* 3 vars */) = 0\n"
+    )
+    report = report_for(tmp_path)
+    assert report.processes[0].argv[-1].endswith("...")
+    assert not report.truncated
+    (tmp_path / "trace.execute.7").write_text(
+        '10:00:00.000000 execve("/usr/bin/python", ["python", "a", ...], '
+        "0x1 /* 3 vars */) = 0\n"
+    )
+    assert report_for(tmp_path).truncated

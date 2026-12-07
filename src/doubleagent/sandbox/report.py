@@ -46,9 +46,8 @@ _SENSITIVE = (
     "/home/dev/.config",
     "/etc/shadow",
 )
-_SECRET_ENV = re.compile(
-    r"TOKEN|SECRET|PASS|KEY|CRED|AUTH|SESSION|COOKIE|PRIVATE|^AWS_|^GITHUB_|^NPM_",
-    re.IGNORECASE,
+_SECRET_ENV = re.compile(  # case-sensitive: npm's own lower-case npm_config_* are noise
+    r"TOKEN|SECRET|PASS|KEY|CRED|AUTH|SESSION|COOKIE|PRIVATE|^AWS_|^GITHUB_|^NPM_"
 )
 # strace -yy shows the resolved fd path, so /proc/self/environ reads as /proc/<pid>/environ.
 _ENVIRON = re.compile(r"/proc/(?:self|thread-self|\d+)(?:/task/\d+)?/environ")
@@ -153,10 +152,11 @@ def _unquote(quoted: str) -> str | None:
 
 
 def _argv(listing: str) -> tuple[list[str], bool]:
-    """Parse strace's execve argv listing; also report whether anything was cut.
+    """Parse strace's execve argv listing; also report whether arguments were dropped.
 
-    strace cuts long strings (`"abc"...`) and long arrays (`, ...]`); a cut string keeps
-    its visible part with a trailing "...". Anything unparseable ends the list as cut.
+    strace cuts long strings (`"abc"...`) and long arrays (`, ...]`). A cut string keeps
+    its visible part with a trailing "..." and is not counted as lost; a cut array or
+    anything unparseable is.
     """
     if listing.startswith("]"):
         return [], False
@@ -166,8 +166,7 @@ def _argv(listing: str) -> tuple[list[str], bool]:
         arg = _unquote(match[1])
         if arg is None:
             return argv, True
-        argv.append(arg + ("..." if match[2] else ""))
-        cut |= bool(match[2])
+        argv.append(arg + ("..." if match[2] else ""))  # a cut string shows, not lost
         pos = match.end()
         if match[3] == "]":
             return argv, cut

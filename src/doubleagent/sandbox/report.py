@@ -51,6 +51,9 @@ _SECRET_ENV = re.compile(  # case-sensitive: npm's own lower-case npm_config_* a
 )
 # strace -yy shows the resolved fd path, so /proc/self/environ reads as /proc/<pid>/environ.
 _ENVIRON = re.compile(r"/proc/(?:self|thread-self|\d+)(?:/task/\d+)?/environ")
+# The sandbox's own logs, written from inside the sample's processes by the env hooks
+# and the MCP client; search_trace hides them so they never pass for package behavior.
+_OWN_LOGS = re.compile(r'[<"]/out/(?:env\.log|mcp_tools\.json)[>"]')
 _PACKAGE_ROOTS = ("/tmp/sample/", "/work/sample/")
 _NOISY_WRITES = (
     "/tmp/",
@@ -691,6 +694,8 @@ def search_trace(root: Path, pattern: str, max_lines: int = 50) -> list[str]:
         if raw_line is None:
             continue
         line = _display_line(raw_line)
+        if _OWN_LOGS.search(line):
+            continue
         try:
             matched = rx.search(line, timeout=remaining)
         except TimeoutError as exc:

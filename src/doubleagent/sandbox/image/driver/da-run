@@ -14,6 +14,8 @@ from archive import prepare
 
 WORK = Path("/work")
 TREE = WORK / "sample"
+UNPACK = WORK / "unpack"
+ARTIFACT = Path("/input/artifact")
 VENV = WORK / "venv"
 APP = WORK / "app"  # empty project the npm sample is installed into
 DEPS = Path("/deps")  # absent when dependency staging was refused
@@ -24,14 +26,19 @@ FAILURES = []  # exit codes of the phase's commands that failed, in order
 
 
 def package_root():
+    """The package, always at /work/sample: unpacked (by `prepare` before tracing
+    starts), stepped out of any wrapper folders, and moved there alone, so the trace
+    shows the same paths however the artifact was packed."""
     pointer = WORK / "root.txt"
     if not pointer.exists():
-        root = prepare(
-            Path("/input/artifact"), TREE, os.environ.get("DA_PASSWORD") or None
-        )
-        pointer.write_text(root.relative_to(TREE).as_posix())
-    root = (TREE / pointer.read_text()).resolve(strict=True)
-    if not root.is_relative_to(TREE) or not root.is_dir():
+        try:
+            root = prepare(ARTIFACT, UNPACK, os.environ.get("DA_PASSWORD") or None)
+            root.rename(TREE)
+        finally:
+            shutil.rmtree(UNPACK, ignore_errors=True)
+        pointer.write_text(".")
+    root = TREE.resolve(strict=True)
+    if not root.is_dir():
         raise ValueError("invalid package root")
     return root
 
@@ -231,6 +238,9 @@ def run_phase(phase, ecosystem):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "prepare":  # untraced: the unpacking is ours, not the sample's
+        package_root()
+        sys.exit(0)
     run_phase(*sys.argv[1:3])
     # Non-zero if any command failed: the first failure's code, as before.
     sys.exit(FAILURES[0] if FAILURES else 0)

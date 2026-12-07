@@ -592,3 +592,16 @@ def test_a_long_argument_cut_by_strace_shows_but_is_not_a_lost_report(tmp_path):
         "0x1 /* 3 vars */) = 0\n"
     )
     assert report_for(tmp_path).truncated
+
+
+def test_search_trace_hides_the_sandbox_own_env_log(tmp_path):
+    """The env hooks log each read name to /out/env.log from inside the sample's own
+    process; that is our instrumentation, not the package, so agents never see it."""
+    (tmp_path / "trace.install.7").write_text(
+        '10:00:00.000000 openat(AT_FDCWD, "/out/env.log", O_WRONLY|O_APPEND) = 17</out/env.log>\n'
+        '10:00:00.000001 write(17</out/env.log>, "HOME\\n", 5) = 5\n'
+        '10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4\n'
+    )
+    assert search_trace(tmp_path, "HOME|env") == [
+        f'{tmp_path.name}:3: 10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4'
+    ]

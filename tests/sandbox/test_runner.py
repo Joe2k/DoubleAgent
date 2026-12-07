@@ -383,6 +383,11 @@ def test_benign_phases(tmp_path, monkeypatch, podman_ready, name, ecosystem, mar
         ).read_text()
     )
     assert list(raw.dir.glob("trace.*"))
+    # Unpacking is untraced and the package sits at one fixed path, so a wrapped
+    # (DataDog, malicious) sample's trace looks like a plain one's.
+    traces = b"".join(t.read_bytes() for t in raw.dir.glob("trace.*"))
+    for tell in (b"package_info", b"tmpab12", b"2024-05-22", b"/work/sample/0"):
+        assert tell not in traces, tell
     assert (raw.dir / "sink/conn.log").read_text() == ""
     if ecosystem == "mcp":
         assert json.loads((raw.dir / "mcp_tools.json").read_text())[0]["name"] == "echo"
@@ -584,9 +589,9 @@ def load_driver(monkeypatch, work: Path):
         ("APP", work / "app"),
     ):
         monkeypatch.setattr(module, name, path)
-    (work / "sample/pkg").mkdir(parents=True)
-    (work / "root.txt").write_text("pkg")
-    return module, work / "sample/pkg"
+    (work / "sample").mkdir(parents=True)
+    (work / "root.txt").write_text(".")
+    return module, (work / "sample").resolve()
 
 
 def test_driver_runs_every_skill_script_and_hides_its_own_env(tmp_path, monkeypatch):
@@ -887,3 +892,20 @@ def test_real_sandbox_runs_every_request_in_its_own_box(tmp_path, monkeypatch):
                 fixture.id, RunParams(dependencies=asked)
             )
     assert seen == ["full", "exact"]
+
+
+def test_driver_unpacks_to_one_fixed_root(tmp_path, monkeypatch):
+    """The package root is /work/sample itself, whatever wrapped it; nothing else stays."""
+    driver, _ = load_driver(monkeypatch, tmp_path)
+    shutil.rmtree(tmp_path / "sample")
+    (tmp_path / "root.txt").unlink()
+    artifact = tmp_path / "artifact.zip"
+    with zipfile.ZipFile(artifact, "w") as out:
+        out.writestr("tmp/tmpab12/demo/package_info-demo-1.json", "{}")
+        out.writestr("tmp/tmpab12/demo/package/package.json", "{}")
+    monkeypatch.setattr(driver, "ARTIFACT", artifact)
+    monkeypatch.setattr(driver, "UNPACK", tmp_path / "unpack")
+    assert driver.package_root() == (tmp_path / "sample").resolve()
+    assert sorted(p.name for p in (tmp_path / "sample").iterdir()) == ["package.json"]
+    assert not (tmp_path / "unpack").exists()
+    assert driver.package_root() == (tmp_path / "sample").resolve()  # prepared once

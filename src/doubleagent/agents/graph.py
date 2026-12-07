@@ -14,9 +14,9 @@ from doubleagent.agents.prompts import Findings
 from doubleagent.runtime import InvalidOutput
 from doubleagent.schemas import Finding
 
-# Model calls in which an analyst's tool calls run; it answers on the next one. With
-# Strands forcing a missed structured output, and one refused tool call, it makes at
-# most ANALYST_TURNS + 3 requests.
+# Model calls in which an analyst's tool calls run; it answers on the next one. A
+# refused tool call and Strands forcing a missed structured output add one each; the
+# hard limit of ANALYST_TURNS + 3 requests leaves one more to spare.
 ANALYST_TURNS = 6
 
 # Quotes are package text; the Investigator sees at most this much of each. A prefix of

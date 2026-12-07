@@ -79,11 +79,12 @@ def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
     if not m:
         return False
     path, line = m[1], int(m[2])
-    quote_lines = f.quote.split("\n")
+    whole = f.quote.rstrip("\n")  # a copied line often keeps its newline
+    quote_lines = whole.split("\n")
     if len(quote_lines) == 1:
         for sample_id in sample_ids:
             first = sandbox.read_file(sample_id, path, line, line).split("\n", 1)[0]
-            if f.quote in first.removeprefix(f"{line}: "):
+            if whole in first.removeprefix(f"{line}: "):
                 return True
         return False
     # A multi-line quote starts at `line`; indentation is not compared.

@@ -198,3 +198,57 @@ def test_registry_body_is_returned(monkeypatch):
 
     monkeypatch.setattr(staging.urllib.request, "build_opener", lambda *_: Opener())
     assert staging._get("https://registry.npmjs.org/debug") == b"packument"
+
+
+def test_npm_lockfile_skips_optional_packages_for_other_platforms(
+    tmp_path, monkeypatch
+):
+    """`--package-lock-only` lists every platform's optional binaries; npm skips the
+    ones that can't run on linux/arm64 offline, so they are never downloaded."""
+    base = "https://registry.npmjs.org"
+    kept = {
+        f"{base}/@esbuild/linux-arm64/-/linux-arm64-0.24.0.tgz": {
+            "os": ["linux"],
+            "cpu": ["arm64"],
+        },
+        f"{base}/not-windows/-/not-windows-1.0.0.tgz": {"os": ["!win32"]},
+        f"{base}/glibc-only/-/glibc-only-1.0.0.tgz": {"libc": ["glibc"]},
+        f"{base}/esbuild/-/esbuild-0.24.0.tgz": {},
+    }
+    skipped = {
+        f"{base}/@esbuild/darwin-x64/-/darwin-x64-0.24.0.tgz": {
+            "os": ["darwin"],
+            "cpu": ["x64"],
+        },
+        f"{base}/@esbuild/linux-x64/-/linux-x64-0.24.0.tgz": {
+            "os": ["linux"],
+            "cpu": ["x64"],
+        },
+        f"{base}/no-linux/-/no-linux-1.0.0.tgz": {"os": ["!linux"]},
+        f"{base}/musl-only/-/musl-only-1.0.0.tgz": {"libc": ["musl"]},
+    }
+    blobs = {url: url.encode() for url in kept}
+    packages: dict = {"": {"dependencies": {"esbuild": "^0.24.0"}}}
+    for url, platform in {**kept, **skipped}.items():
+        packages[f"node_modules/{url.split('/-/')[0].removeprefix(base + '/')}"] = {
+            "resolved": url,
+            "integrity": sha512_integrity(url.encode()),
+            **({"optional": True} if platform else {}),
+            **platform,
+        }
+    # More packages than the limit, but only the ones for this platform count.
+    monkeypatch.setattr(staging, "MAX_RESOLVED", len(kept))
+    monkeypatch.setattr(staging, "_get", lambda url, limit=0: blobs[url])
+    declared = [
+        {"ecosystem": "npm", "name": "esbuild", "spec": "^0.24.0", "optional": False}
+    ]
+    lock = json.dumps({"lockfileVersion": 3, "packages": packages}).encode()
+    cache = staging.stage_npm_lock(declared, lock, tmp_path / "d")
+    assert sorted(p.read_bytes() for p in cache.glob("*.tgz")) == sorted(blobs.values())
+
+    # A required package for another platform is still fetched: npm would refuse it.
+    required = json.loads(lock)
+    del required["packages"]["node_modules/@esbuild/darwin-x64"]["optional"]
+    monkeypatch.setattr(staging, "MAX_RESOLVED", len(kept) + 1)
+    with pytest.raises(KeyError):
+        staging.stage_npm_lock(declared, json.dumps(required).encode(), tmp_path / "r")

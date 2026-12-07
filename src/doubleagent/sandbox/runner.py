@@ -185,14 +185,17 @@ def _keep_tail(path: Path) -> bytes:
     return LOG_CUT + tail.partition(b"\n")[2]
 
 
-def prefetch_dependencies(sample: Sample, dependencies: str) -> tuple[Path, str]:
-    """Staged dependencies for the install phase, and a note for stderr.log when the
-    full tree could not be resolved and only exact pins were tried."""
+def prefetch_dependencies(
+    sample: Sample, dependencies: str
+) -> tuple[Path | None, str, bool]:
+    """Staged dependencies for the install phase (None when nothing could be staged),
+    a note for stderr.log, and whether the run may be cached. A run after a failed
+    full resolution is not: the failure may be a network blip, and a cached run
+    without the tree would be reused by every later call."""
     declared = staging.check_declared(_declared(sample))
-    note = ""
     if dependencies == "full" and declared:
         try:
-            return resolve_dependencies(sample, declared), ""
+            return resolve_dependencies(sample, declared), "", True
         except podman.PodmanError:
             raise  # podman itself is broken: fail the run, don't save one without deps
         # Network, registry or a refused/bad resolver answer: exact pins are next.
@@ -201,10 +204,15 @@ def prefetch_dependencies(sample: Sample, dependencies: str) -> tuple[Path, str]
                 "install: full dependency resolution failed, trying exact pins: "
                 f"{str(exc)[:1024]}\n"
             )
-    try:
-        return staging.stage_dependencies(declared, DEPS / sample.sha256), note
-    except (ValueError, OSError) as exc:
-        raise ValueError(f"{note.strip()} {exc}".strip()) from exc
+        try:
+            return (
+                staging.stage_dependencies(declared, DEPS / sample.sha256),
+                note,
+                False,
+            )
+        except (ValueError, OSError) as exc:
+            return None, f"{note}install: dependency staging failed: {exc}\n", False
+    return staging.stage_dependencies(declared, DEPS / sample.sha256), "", True
 
 
 def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
@@ -339,11 +347,14 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
         total_deadline = time.monotonic() + 300
         try:
             inputs = {"/input/artifact": artifact}
+            cacheable = True
             if "install" in _phases(sample, params):
                 try:
-                    inputs["/deps"], note = prefetch_dependencies(
+                    deps, note, cacheable = prefetch_dependencies(
                         sample, params.dependencies
                     )
+                    if deps is not None:
+                        inputs["/deps"] = deps
                 except (ValueError, OSError) as exc:
                     # Install still runs offline without /deps: da-run then runs the
                     # package's own install scripts, which is where payloads live.
@@ -438,7 +449,7 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                     if source.exists() and source.is_file() and not source.is_symlink():
                         shutil.copyfile(source, sink_dest / name)
             (cache_tmp / "phases.json").write_text(json.dumps(phases, sort_keys=True))
-            if not infra_failed:
+            if cacheable and not infra_failed:
                 (cache_tmp / "complete.json").write_text(
                     json.dumps(expected, sort_keys=True)
                 )

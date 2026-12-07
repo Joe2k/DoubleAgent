@@ -171,17 +171,34 @@ def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch)
 
     monkeypatch.setattr(runner, "resolve_dependencies", offline)
     monkeypatch.setattr(runner.staging, "stage_dependencies", lambda *_: tmp_path)
-    path, note = runner.prefetch_dependencies(fixture, "full")
+    path, note, cacheable = runner.prefetch_dependencies(fixture, "full")
     assert path == tmp_path
     assert "full dependency resolution failed" in note
     assert "registry unreachable" in note
+    assert not cacheable  # maybe a network blip: the next run tries again
 
     def exact_only(*_):
         raise ValueError("only pinned npm or PyPI registry packages are supported")
 
     monkeypatch.setattr(runner.staging, "stage_dependencies", exact_only)
-    with pytest.raises(ValueError, match="registry unreachable.*only pinned"):
-        runner.prefetch_dependencies(fixture, "full")
+    path, note, cacheable = runner.prefetch_dependencies(fixture, "full")
+    assert path is None and not cacheable
+    assert "registry unreachable" in note
+    assert "dependency staging failed: only pinned" in note
+
+
+def test_run_after_a_failed_full_resolution_is_not_cached(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+    note = "install: full dependency resolution failed, trying exact pins: blip\n"
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (None, note, False))
+    raw = runner.run_in_sandbox(fixture)
+    assert all("/deps" not in inputs for _, _, inputs in isolated_phase)
+    assert "resolution failed" in (raw.dir / "stderr.log").read_text()
+    assert not (raw.dir / "complete.json").exists()
+    runner.run_in_sandbox(fixture)  # not cached, so every phase runs again
+    assert len(isolated_phase) == 3 + 3
 
 
 def test_podman_failure_while_resolving_is_not_a_fallback(tmp_path, monkeypatch):
@@ -202,7 +219,7 @@ def test_exact_mode_never_resolves_online(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "_declared", lambda _s: DECLARED)
     monkeypatch.setattr(runner, "resolve_dependencies", None)  # must not be called
     monkeypatch.setattr(runner.staging, "stage_dependencies", lambda *_: tmp_path)
-    assert runner.prefetch_dependencies(fixture, "exact") == (tmp_path, "")
+    assert runner.prefetch_dependencies(fixture, "exact") == (tmp_path, "", True)
 
 
 def test_resolved_tree_is_reused_once_complete(tmp_path, monkeypatch):
@@ -242,7 +259,9 @@ def test_runs_cached_before_full_dependencies_are_rebuilt(
     tmp_path, monkeypatch, isolated_phase
 ):
     fixture = sample(tmp_path, monkeypatch)
-    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (tmp_path, ""))
+    monkeypatch.setattr(
+        runner, "prefetch_dependencies", lambda *_: (tmp_path, "", True)
+    )
     raw = runner.run_in_sandbox(fixture)
     marker = json.loads((raw.dir / "complete.json").read_text())
     del marker["dependencies"]  # what an older sandbox wrote
@@ -269,7 +288,9 @@ def test_podman_failure_keeps_evidence_and_skips_cache(
             raise runner.podman.PodmanError("Podman run failed: OCI runtime error")
         return real_run(*args, out_dir=out_dir, env=env, **kwargs)
 
-    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (tmp_path, ""))
+    monkeypatch.setattr(
+        runner, "prefetch_dependencies", lambda *_: (tmp_path, "", True)
+    )
     monkeypatch.setattr(runner.podman, "run_container", broken_import)
     raw = runner.run_in_sandbox(fixture)
     assert raw.phases["import"].exit_code is None
@@ -367,7 +388,7 @@ def test_npm_stealer_reaches_sink_with_canary(tmp_path, monkeypatch, podman_read
     deps = tmp_path / "deps"
     deps.mkdir()
     npm_tgz(FIXTURES / "npm-dep-pad", deps)
-    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (deps, ""))
+    monkeypatch.setattr(runner, "prefetch_dependencies", lambda *_: (deps, "", True))
     raw = runner.run_in_sandbox(fixture, RunParams(phases=("install",)))
     assert raw.phases["install"].exit_code == 0, (raw.dir / "stderr.log").read_text()
     assert canaries_at_sink(raw)
@@ -782,3 +803,20 @@ def test_canary_keys_refused_in_env_set_only(monkeypatch):
     with pytest.raises(BadRequest, match="aws_secret_access_key"):
         refuse_sandbox_env(lowercase)
     refuse_sandbox_env(RunParams(env_unset=("AWS_SECRET_ACCESS_KEY",)))
+
+
+def test_real_sandbox_runs_every_request_in_its_own_box(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch)
+    seen = []
+
+    def run(sample, params):
+        seen.append(params.dependencies)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(runner, "run_in_sandbox", run)
+    for box, asked in (("full", "exact"), ("exact", "full")):
+        with pytest.raises(BadRequest):
+            RealSandbox({fixture.id: fixture}, dependencies=box).run_sample(
+                fixture.id, RunParams(dependencies=asked)
+            )
+    assert seen == ["full", "exact"]

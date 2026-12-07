@@ -58,3 +58,16 @@ def test_resolver_reaches_only_the_registries(tmp_path, output, request_):
     assert result.exit_code != 0, errors
     assert not (tmp_path / output).exists()
     assert "404" not in errors  # the outside host never answered: nothing got there
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+def test_only_this_platforms_optional_binaries_are_staged(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch, "npm-platform", "npm")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (raw.dir / "stderr.log").read_text()
+    assert raw.phases["import"].exit_code == 0, errors
+    assert "PLATFORM_OK" in (raw.dir / "stdout.log").read_text()
+    (tree,) = runner.DEPS.glob("*-full")
+    # esbuild itself and @esbuild/linux-arm64; not the other 20+ platforms.
+    assert len(list(tree.glob("*.tgz"))) == 2

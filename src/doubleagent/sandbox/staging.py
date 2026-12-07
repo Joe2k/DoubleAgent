@@ -145,10 +145,10 @@ def stage_npm_lock(declared: list[dict], lock_bytes: bytes, cache: Path) -> Path
     next to the project's package.json and the lockfile for an offline install."""
     lock = json.loads(lock_bytes)
     packages = lock.get("packages") if isinstance(lock, dict) else None
-    if not isinstance(packages, dict) or len(packages) > MAX_RESOLVED + 1:
-        raise ValueError("malformed or oversized lockfile")
+    if not isinstance(packages, dict) or "" not in packages:  # "" is the project
+        raise ValueError("malformed lockfile")
     cache.mkdir(parents=True, exist_ok=True)
-    total = 0
+    total = fetched = 0
     for path, entry in packages.items():
         if not path:
             continue  # the project itself
@@ -156,6 +156,11 @@ def stage_npm_lock(declared: list[dict], lock_bytes: bytes, cache: Path) -> Path
             raise ValueError("unsupported lockfile entry")
         if entry.get("inBundle"):
             continue  # shipped inside its parent's tarball
+        if entry.get("optional") and not _runs_here(entry):
+            continue  # another platform's binary: npm skips it offline too
+        fetched += 1
+        if fetched > MAX_RESOLVED:
+            raise ValueError("oversized lockfile")
         url = entry.get("resolved")
         # sha512, or sha1 for packages published before npm had sha512.
         hashes = dict(
@@ -174,6 +179,22 @@ def stage_npm_lock(declared: list[dict], lock_bytes: bytes, cache: Path) -> Path
     _cache_bytes(cache, "package.json", json.dumps(npm_manifest(declared)).encode())
     _cache_bytes(cache, "package-lock.json", lock_bytes)
     return cache
+
+
+def _runs_here(entry: dict) -> bool:
+    """Whether a lockfile entry's os/cpu/libc fields allow the sandbox's linux/arm64
+    glibc, by npm's rules: "!x" excludes x, otherwise the list must name it."""
+    for field, here in (("os", "linux"), ("cpu", "arm64"), ("libc", "glibc")):
+        allowed = entry.get(field)
+        if isinstance(allowed, str):
+            allowed = [allowed]
+        if not isinstance(allowed, list) or not allowed:
+            continue
+        if f"!{here}" in allowed:
+            return False
+        if any(not str(a).startswith("!") for a in allowed) and here not in allowed:
+            return False
+    return True
 
 
 def stage_pip_report(report_bytes: bytes, cache: Path) -> Path:

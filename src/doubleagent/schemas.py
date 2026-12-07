@@ -73,7 +73,8 @@ class RunParams(BaseModel):
     env_unset: tuple[str, ...] = ()
     mcp_call: McpToolCall | None = None
     # "full": the whole dependency tree, resolved from the registries before the run and
-    # installed offline. "exact": only exact pins of dependency-free packages.
+    # installed offline. "exact": only exact pins of dependency-free packages. Part of
+    # the run's identity; the real sandbox sets it for every run, whatever is asked.
     dependencies: Literal["full", "exact"] = "full"
 
     @field_validator("phases")

@@ -632,3 +632,12 @@ can be compared.
   recorded fake fixtures have no resolvable dependencies, so they were not re-recorded.
 - Not done: date-pinned resolution (`Sample` has no publish date; npm `--before` / uv
   `--exclude-newer` if results drift), live-network installs (B2).
+- Review follow-up: `--package-lock-only` lists every platform's optional binaries
+  (esbuild has 20+), so staging now skips optional entries whose os/cpu/libc rule out
+  linux/arm64 glibc, as npm does offline; a real esbuild install stages 2 tarballs
+  instead of hitting the size limit and falling back. A run whose full resolution
+  failed is no longer cached, since the failure may be a network blip. `RealSandbox`
+  takes the box (`dependencies`) and applies it to every run, so an agent's follow-up
+  can't switch boxes. Kept: one git/URL dependency still drops the whole list, because
+  npm's offline install would then fail on it before any install hook runs, while
+  without `/deps` the hooks run directly.

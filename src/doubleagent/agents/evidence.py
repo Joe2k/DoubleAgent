@@ -7,7 +7,8 @@ A finding is valid when its (non-blank) quote is a substring of the text at its 
   shared sandbox cache this includes runs another arm ordered for the same sample;
   they are still real evidence about it, so they count.
   `search_trace` refuses unknown runs, so made-up ids still fail.
-- source `<relpath>:<line>`: that line as `read_file` returns it.
+- source `<relpath>:<line>`: that line as `read_file` returns it. A quote of several
+  lines must start on that line; their indentation is not compared.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
   object item (e.g. a `NetworkEvent`) as its JSON, any of its string fields, or any
   list-of-string field joined with spaces (a process's argv as a command line).
@@ -78,11 +79,31 @@ def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
     if not m:
         return False
     path, line = m[1], int(m[2])
+    quote_lines = f.quote.split("\n")
+    if len(quote_lines) == 1:
+        for sample_id in sample_ids:
+            first = sandbox.read_file(sample_id, path, line, line).split("\n", 1)[0]
+            if f.quote in first.removeprefix(f"{line}: "):
+                return True
+        return False
+    # A multi-line quote starts at `line`; indentation is not compared.
+    end = line + len(quote_lines) - 1
+    quote = "\n".join(q.strip() for q in quote_lines)
     for sample_id in sample_ids:
-        first = sandbox.read_file(sample_id, path, line, line).split("\n", 1)[0]
-        if f.quote in first.removeprefix(f"{line}: "):
+        listed = sandbox.read_file(sample_id, path, line, end).split("\n")
+        text = "\n".join(
+            got.removeprefix(f"{n}: ").strip()
+            for n, got in zip(range(line, end + 1), listed, strict=False)
+        )
+        if quote_lines[0].strip() and _starts_on_first_line(quote, text):
             return True
     return False
+
+
+def _starts_on_first_line(quote: str, text: str) -> bool:
+    """`quote` is in `text` and begins on its first line."""
+    at = text.find(quote)
+    return at != -1 and "\n" not in text[:at]
 
 
 def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:

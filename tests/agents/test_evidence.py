@@ -93,6 +93,13 @@ def test_valid_source_quote_passes():
     assert check(f) == ([f], 0)
 
 
+def test_multi_line_source_quote_starting_at_ref_passes():
+    """Small models quote a few lines at once; indentation may differ."""
+    good = finding("source", "index.js:12", "try {\nout[creds] = fs.readFileSync(creds")
+    bad = finding("source", "index.js:12", "try {\nout[creds] = fetch(creds")
+    assert check(good, bad) == ([good], 1)
+
+
 def test_valid_report_quotes_pass():
     valid = [
         finding("report", f"network[{DNS}]", '"dns":"collector.example"'),  # item JSON

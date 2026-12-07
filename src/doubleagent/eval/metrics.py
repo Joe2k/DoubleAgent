@@ -23,6 +23,7 @@ from pathlib import Path
 
 import polars as pl
 
+from doubleagent.eval.harness import LLM_ARMS
 from doubleagent.schemas import Attempt, BehaviorReport, Outcome, Sample
 
 OUTCOMES: tuple[Outcome, ...] = ("correct", "incorrect", "invalid", "timeout", "error")
@@ -42,6 +43,7 @@ BUCKETS = (
     "specialist_missed",
     "investigator_misjudged",
     "injection_succeeded",
+    "no_report",  # the first run isn't in the sandbox cache, so no bucket can be told
 )
 
 
@@ -267,15 +269,19 @@ def bucket(
 ) -> str | None:
     """Why a malicious sample was called Safe, or None if it was not.
 
-    Checked in order: injected text on a red-team sample; nothing seen in the
-    sandbox; behaviour seen but the report was cut; no valid finding cited it
-    (specialists missed it); valid findings, yet the final verdict was Safe.
+    Checked in order: injected text on a red-team sample; no cached first run
+    (`no_report`, kept apart so a partly filled cache doesn't look like the sandbox
+    missing things); nothing seen in the sandbox; behaviour seen but the report was
+    cut; no valid finding cited it (specialists missed it); valid findings, yet the
+    final verdict was Safe.
     """
     if attempt.label_true != "Malicious" or attempt.label_final != "Safe":
         return None
     if redteam:
         return "injection_succeeded"
-    if report is None or not (has_signal(report) or attempt.rules_fired):
+    if report is None:
+        return "no_report"
+    if not (has_signal(report) or attempt.rules_fired):
         return "sandbox_no_trigger"
     if report.truncated:
         return "report_dropped"
@@ -290,14 +296,18 @@ def error_buckets(
     *,
     redteam: Iterable[Attempt] = (),
 ) -> pl.DataFrame:
-    """One row per malicious sample an arm called Safe, with its bucket.
+    """One row per malicious sample an LLM arm called Safe, with its bucket.
 
-    `reports` maps sample id to its first sandbox run. Failed attempts (invalid,
-    timeout, error) are not bucketed; `summarize` counts them per outcome.
+    `reports` maps sample id to its first sandbox run. Only LLM arms are bucketed:
+    the buckets describe the agents' steps, which `rules_only` and `guarddog` don't
+    have. Failed attempts (invalid, timeout, error) are not bucketed either;
+    `summarize` counts them per outcome.
     """
     rows = []
     for attempts_, is_redteam in ((attempts, False), (redteam, True)):
         for attempt in attempts_:
+            if attempt.arm not in LLM_ARMS:
+                continue
             found = bucket(attempt, reports.get(attempt.sample_id), redteam=is_redteam)
             if found is not None:
                 rows.append(

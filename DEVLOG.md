@@ -591,4 +591,12 @@ E3 (eval harness and baselines):
 - **Reports:** the harness doesn't save reports, so `cached_first_reports` rebuilds each sample's first run from the sandbox run cache, the same way `RealSandbox` does. With no cached runs, the buckets are skipped.
 - `doubleagent eval report --split test` writes `runs/test/summary.csv`, `pairwise.csv`, `error_buckets.csv` and `figures/` (`accuracy.png` with CIs, `cost_f1.png`, `confusion.png`). For the test split it also reads `runs/redteam/` for `redteam_recall`.
 - **Figures:** a single series colour; arms are told apart by position and direct labels. Confusion matrices use one sequential hue, with a "no label" column for failed attempts.
-- **Dependencies:** built from main, so it doesn't use E3's `harness.py` or E1's `dataset.py`. It only reads the Attempt JSON layout from E3 (`runs/<split>/<arm>/<sample_id>.<repeat>.json`).
+- **Dependencies:** reads E3's attempt layout (`runs/<split>/<arm>/<sample_id>.<repeat>.json`), takes `LLM_ARMS` from `harness.py`, and loads manifests with `dataset.load`.
+
+## 2026-12-07 — E4 review fixes (PR #43)
+
+- **`no_report` bucket:** a miss whose first run isn't in the sandbox cache now goes to its own `no_report` bucket, not `sandbox_no_trigger`, so a partly filled cache doesn't look like the sandbox missing things.
+- **LLM arms only:** `error_buckets` buckets only the LLM arms (`harness.LLM_ARMS`). The buckets describe the agents' steps, which `rules_only` and `guarddog` don't have.
+- **Rebased onto main (E1–E3 merged):**
+  - `eval report` sits next to `eval run` in the `eval` group and reads the manifest with `dataset.load`.
+  - It dispatches before `eval run`'s `--fixtures` check, since `report` has no `--fixtures`.

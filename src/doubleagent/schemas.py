@@ -209,6 +209,7 @@ class Attempt(BaseModel):
     findings_valid: int
     llm_log_file: str | None  # path of the LLM request/response log for this attempt
     error: str | None = None
+    models_used: list[str] = []  # OpenRouter model ids that served the verdict (sorted)
 
 
 def _sha256_json(obj: Any) -> str:

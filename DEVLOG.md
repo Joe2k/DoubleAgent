@@ -440,3 +440,46 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
   dying of SIGPIPE: Python's tar reader stops at the first end block, and when that block
   ends a 10 KiB record we closed the pipe before podman wrote the second one. The export
   now reads to EOF before closing.
+
+## 2026-12-05
+
+E3 (eval harness and baselines):
+
+- `Attempt.models_used` added (default `[]`, so existing attempt JSON still loads). Schema change: needs all three to
+  review.
+- One first run (`RunParams()`) per sample, shared by every arm and repeat. If it fails, every attempt on that sample
+  is `error` ("first run failed"), counted as infrastructure, not model, error.
+- Hard rules override only the LLM arms (`label_raw` = the arm's answer, `label_final` = Malicious if a rule fired).
+  `rules_only` and `guarddog` are judged on their own labels. A failed attempt (`invalid` / `timeout` / `error`) has
+  no `label_final`, even if a rule fired; `rules_fired` is still saved, so metrics can apply rules to failures later.
+- Per-attempt traces: llm-compat reads `LLM_RECORD_FILE` once, when `trace_session()` starts, and clients find the
+  session through a context variable. The harness sets the variable only while the session starts (no await in
+  between), so concurrent attempts each record to their own `.jsonl` and the environment is left unchanged.
+- Arm functions, `fired_rules` and `validate_findings` are imported by name on first use
+  (`harness.ARM_FUNCTIONS`, `FIRED_RULES`, `VALIDATE_FINDINGS`), so `doubleagent eval run` works as soon as the
+  sandbox (S3) and agents (A1-A5) PRs merge, with no code change. Tests always pass stubs.
+- Budget guard: before each attempt, spent + mean cost per finished LLM attempt x LLM attempts left must stay within
+  `--budget`; once it doesn't, nothing new starts and the run raises `BudgetGuardStop` after in-flight attempts
+  finish. Up to `concurrency` attempts are already running when it trips, so the overshoot is at most that many.
+- `eval/dataset.py` got `load` / `freeze` / `assert_frozen` early, because the harness needs the freeze check. FROZEN
+  holds one `<split> <digest>` line per frozen split. E1 adds selection and the `data` CLI.
+- GuardDog: `guarddog <npm|pypi> scan <dir> --output-format=json` in a `--network none` container
+  (`eval/guarddog.Containerfile`); MCP servers and skills are scanned as npm or PyPI by language. Not yet built or run
+  on the VM: the image, the unzip step and the JSON's `issues` field still need checking there, and the guarddog
+  version pinned.
+- `eval run` uses `RealSandbox` with the split's manifest; `--fixtures DIR` swaps in `FakeSandbox`.
+
+## 2026-12-07 — E3 review fixes (PR #36)
+
+- GuardDog: `.whl` artifacts are unzipped like `.zip` (a wheel is a zip). Before, the benign PyPI wheels from E2 went to `tar` and every scan failed. `HOME=/tmp` (tmpfs) so semgrep can write its cache under `--read-only`. A result with a non-empty `errors` raises `GuarddogError`, so a partly failed scan is an `error` attempt, not Safe.
+- Only `canary_exfil` forces Malicious (`baselines.FORCING_RULES`), for `rules_only` and for the LLM-label override. `canary_written_outside` is still recorded in `rules_fired`; `rules.py` says it does not mean exfiltration.
+- The budget guard is checked only before LLM attempts. Once it trips, `rules_only` and `guarddog` still run for every sample.
+- An exception escaping an attempt (a harness or evidence-check bug) becomes that attempt's `error` JSON. Before, it cancelled the whole TaskGroup.
+- Reruns reuse saved attempts: an attempt whose JSON exists, parses and matches the sample is returned as is, and counts toward the budget guard. Errors with `requests == 0` (first-run, GuardDog or harness failures) are retried; anything that reached a model is kept, so a rerun never pays twice. To redo an attempt, delete its JSON.
+- Merged current main (agents A4, #40); `./check.sh` passes on Linux with 221 tests.
+
+## 2026-12-07 — E3 second review fixes (PR #36)
+
+- **Paid failures keep their cost:** if the evidence check fails after the arm returned, the attempt is now an `error` inside `_llm_attempt`, with the runtime's usage (requests, tokens, cost) and the verdict kept. No label is set. Before, the outer catch saved `requests=0, cost=0`, so the budget guard missed that spend and a rerun paid again.
+- **Retry by cost, not requests:** a rerun now retries an `error` whose `cost_usd` is 0, not one with `requests == 0`. A call that fails at OpenRouter (429/5xx) counts as a request but isn't billed, so it is retried. An error that cost something is kept, so a rerun still never pays twice.
+- **Duplicate code:** `eval/dataset.py` now matches #38 and #39 (its `freeze --force` guard), so the three PRs merge cleanly in any order.

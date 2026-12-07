@@ -139,3 +139,25 @@ def test_trace_of_another_run_of_the_same_sample_passes():
 def test_no_reports_means_nothing_checks():
     f = finding("source", "index.js:4", "require('fs')")
     assert validate_findings([f], SANDBOX, []) == ([], 1)
+
+
+def test_the_sandbox_cut_marker_is_not_file_text(tmp_path):
+    """read_file shows a line over 4096 chars cut with a marker; a quote may use the
+    shown part, never the marker, and can't run on past a cut line."""
+    import shutil
+
+    root = tmp_path / "fake"
+    shutil.copytree(FIXTURES, root)
+    src = root / "npm" / "npm-stealer" / "src"
+    (src / "long.js").write_text("x" * 5000 + "\nnext();\n")
+    sandbox = FakeSandbox(root)
+    report = sandbox.run_sample("npm/npm-stealer", RunParams())
+    marker = "[cut: line has 5000 chars]"
+    shown = finding("source", "long.js:1", "xxxx")
+    fake = [
+        finding("source", "long.js:1", marker),
+        finding("source", "long.js:1", f"xxxx {marker}"),
+        finding("source", "long.js:1", f"xxxx {marker}\nnext();"),
+        finding("source", "long.js:1", "xxxx\nnext();"),
+    ]
+    assert validate_findings([shown, *fake], sandbox, [report]) == ([shown], 4)

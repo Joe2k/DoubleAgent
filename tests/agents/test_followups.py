@@ -223,3 +223,20 @@ def test_investigator_must_name_both_choices():
         inv=[{"name": "InvestigatorChoice", "input": {"reason": "r"}}, SAFE],
     )
     assert run(model, Runtime()).label == "Safe"
+
+
+def test_an_investigator_that_never_decides_stops_quickly():
+    bad = {"name": "InvestigatorChoice", "input": {"reason": "r"}}
+    model = roles(trace=[findings()], code=[findings()], inv=[bad] * 20)
+    runtime = Runtime()
+    with pytest.raises(InvalidOutput):
+        run(model, runtime)
+    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) <= 3
+
+
+def test_a_second_request_refused_for_lack_of_requests_ends_the_verdict():
+    model = roles(trace=[findings()], code=[findings()], inv=[CLOCK_30] * 6)
+    runtime = Runtime(request_limit=3 + FOLLOWUP_ROUND_REQUESTS - 1)
+    with pytest.raises(InvalidOutput, match="follow-up run with none left"):
+        run(model, runtime)
+    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 2

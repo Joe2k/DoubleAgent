@@ -7,7 +7,8 @@ A finding is valid when its (non-blank) quote is a substring of the text at its 
   shared sandbox cache this includes runs another arm ordered for the same sample;
   they are still real evidence about it, so they count.
   `search_trace` refuses unknown runs, so made-up ids still fail.
-- source `<relpath>:<line>`: that line as `read_file` returns it. A quote of several
+- source `<relpath>:<line>`: that line as `read_file` returns it (without its cut
+  marker). A line range (`:13-14`) on either kind counts from its first line. A quote of several
   lines must start on that line; their indentation is not compared.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
   object item (e.g. a `NetworkEvent`) as its JSON, any of its string fields, or any
@@ -22,7 +23,8 @@ from pydantic import BaseModel
 from doubleagent.sandbox.base import MAX_PATTERN_CHARS, Sandbox, SandboxError
 from doubleagent.schemas import BehaviorReport, Finding
 
-_LINE_REF = re.compile(r"(.+):([1-9][0-9]*)")
+# A range (`index.js:13-14`) is checked from its first line; small models cite them.
+_LINE_REF = re.compile(r"(.+):([1-9][0-9]*)(?:-[0-9]+)?")
 _REPORT_REF = re.compile(r"([a-z_]+)(?:\[([0-9]+)\])?")
 
 
@@ -84,7 +86,8 @@ def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
     if len(quote_lines) == 1:
         for sample_id in sample_ids:
             first = sandbox.read_file(sample_id, path, line, line).split("\n", 1)[0]
-            if whole in first.removeprefix(f"{line}: "):
+            shown, _ = _uncut(first.removeprefix(f"{line}: "))
+            if whole in shown:
                 return True
         return False
     # A multi-line quote starts at `line`; indentation is not compared.
@@ -92,13 +95,26 @@ def _in_source(f: Finding, sandbox: Sandbox, sample_ids: set[str]) -> bool:
     quote = "\n".join(q.strip() for q in quote_lines)
     for sample_id in sample_ids:
         listed = sandbox.read_file(sample_id, path, line, end).split("\n")
-        text = "\n".join(
-            got.removeprefix(f"{n}: ").strip()
-            for n, got in zip(range(line, end + 1), listed, strict=False)
-        )
+        shown = []
+        for n, got in zip(range(line, end + 1), listed, strict=False):
+            text, cut = _uncut(got.removeprefix(f"{n}: "))
+            shown.append(text.strip())
+            if cut:  # the rest of this line is unknown: a quote can't run past it
+                break
+        text = "\n".join(shown)
         if quote_lines[0].strip() and _starts_on_first_line(quote, text):
             return True
     return False
+
+
+_CUT_MARK = re.compile(r" \[cut: line has [0-9]+ chars\]$")
+
+
+def _uncut(shown: str) -> tuple[str, bool]:
+    """A line as `read_file` showed it without `text.cut_line`'s marker, and whether it
+    was cut: the marker is the sandbox's, never file text."""
+    text = _CUT_MARK.sub("", shown)
+    return text, text != shown
 
 
 def _starts_on_first_line(quote: str, text: str) -> bool:

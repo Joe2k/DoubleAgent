@@ -1,7 +1,6 @@
 """Strands Graph helpers shared by the pipeline and specialists architectures."""
 
 import asyncio
-import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -70,14 +69,12 @@ def analyst_findings(result: AgentResult | None) -> list[Finding]:
     return output.findings
 
 
-_LINE_RANGE = re.compile(r"(:[1-9][0-9]*)-[0-9]+$")
-
-
-def first_line_refs(findings: list[Finding]) -> list[Finding]:
-    """Small models cite line ranges (`index.js:13-14`); refs name one line, so keep
-    the first. A multi-line quote is still checked from there."""
+def without_sample_id(findings: list[Finding], sample_id: str) -> list[Finding]:
+    """Claims with the sample id replaced: analysts get the id for their tools, and it
+    may name the label, so the Investigator never sees it."""
     return [
-        f.model_copy(update={"ref": _LINE_RANGE.sub(r"\1", f.ref)}) for f in findings
+        f.model_copy(update={"claim": f.claim.replace(sample_id, "<sample>")})
+        for f in findings
     ]
 
 

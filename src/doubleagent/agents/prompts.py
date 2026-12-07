@@ -149,9 +149,10 @@ _DEPENDENCY_CHECK = (
 )
 
 _DEPENDENCY_RULE = (
-    "A declared dependency that imitates a well-known package, or has nothing to do "
-    "with the package and is never imported, is evidence of harm: it is a known way "
-    "to ship a payload the run may not show."
+    "A declared dependency that imitates a well-known package's name is strong "
+    "evidence of harm: it is a known way to ship a payload the run may not show. One "
+    "that is unrelated or never imported is weaker evidence, not enough on its own, "
+    "since benign packages often declare unused dependencies."
 )
 
 _VERDICT_RULES = (

@@ -240,3 +240,12 @@ def test_an_analyst_that_never_answers_stops_without_using_the_budget():
     with pytest.raises(InvalidOutput):
         run(model, runtime=runtime)
     assert len(model.calls[TRACE_ANALYST]) == ANALYST_TURNS + 3
+
+
+def test_claims_never_name_the_sample_to_the_investigator():
+    named = TRACE_FINDING | {"claim": "npm/npm-stealer reads the AWS credentials"}
+    model = role_model([named], [CODE_FINDING])
+    run(model)
+    [investigator] = model.calls[INVESTIGATOR]
+    assert "npm/npm-stealer" not in investigator
+    assert "reads the AWS credentials" in investigator

@@ -19,6 +19,7 @@ from doubleagent.agents.graph import (
     cut_quotes,
     run_analyst,
     text_result,
+    without_sample_id,
 )
 from doubleagent.agents.prompts import (
     LOG_READER,
@@ -68,6 +69,7 @@ async def run_pipeline(
 
         async def read_log() -> AgentResult:
             found = analyst_findings(await run_analyst(log_reader, log_reader_prompt))
+            found = without_sample_id(found, sample.id)
             findings_json = Findings(findings=cut_quotes(found)).model_dump_json()
             return text_result(f"Log Reader findings:\n{wrap_untrusted(findings_json)}")
 

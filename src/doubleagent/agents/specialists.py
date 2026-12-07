@@ -35,9 +35,9 @@ from doubleagent.agents.graph import (
     OwnInputNode,
     analyst_findings,
     cut_quotes,
-    first_line_refs,
     run_analyst,
     text_result,
+    without_sample_id,
 )
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
@@ -77,7 +77,9 @@ FOLLOWUP_TRACE_NOTE = (
 FOLLOWUP_REFUSED_MESSAGE = "no follow-up runs left; give a verdict"
 # Most requests a follow-up round can take: a Trace Analyst at its bound, and the
 # Investigator with a forced structured output. A run starts only if they are left.
-INVESTIGATOR_REQUESTS = 2
+# The Investigator's turn limit: an answer, a forced structured output, one retry
+# after a failed validation.
+INVESTIGATOR_REQUESTS = 3
 FOLLOWUP_ROUND_REQUESTS = ANALYST_TURNS + 3 + INVESTIGATOR_REQUESTS
 
 
@@ -141,6 +143,16 @@ def build_specialists(
         structured_output_model=InvestigatorChoice if followups else Verdict,
         model=model,
     )
+    task = sample_metadata_text(sample, report)
+
+    async def decide() -> AgentResult:
+        # Fresh conversation per round: its input repeats all findings.
+        investigator.messages.clear()
+        return await investigator.invoke_async(
+            f"{task}\n{investigator_input()}",
+            limits={"turns": INVESTIGATOR_REQUESTS},
+        )
+
     analysts = {
         "trace": OwnInputNode(analyze_trace),
         "code": OwnInputNode(lambda: run_analyst(code_agent, code_prompt)),
@@ -168,9 +180,7 @@ def build_specialists(
 
     async def check_evidence() -> AgentResult:
         ran = [node for node in analysts.values() if node.result]
-        found = first_line_refs(
-            [f for node in ran for f in analyst_findings(node.result)]
-        )
+        found = [f for node in ran for f in analyst_findings(node.result)]
         for node in ran:
             node.result = None  # checked; a follow-up round adds only its new run
         # The first report only, as eval checks it: a follow-up run's evidence must be
@@ -178,9 +188,9 @@ def build_specialists(
         checked, _ = await asyncio.to_thread(
             validate_findings, found, sandbox, [report]
         )
-        valid.extend(cut_quotes(checked))
+        valid.extend(cut_quotes(without_sample_id(checked, sample.id)))
         valid.sort(key=lambda f: (f.ref_kind, f.ref, f.quote, f.claim))  # replay order
-        return text_result(investigator_input())
+        return text_result("")
 
     def remember_followup_request(event: AfterInvocationEvent) -> None:
         nonlocal requested
@@ -193,6 +203,10 @@ def build_specialists(
         if requested is None:  # never: the edge into this node checks it
             raise InvalidOutput("follow-up node ran without a request")
         if followups_left() == 0:
+            if failed_run_message == FOLLOWUP_REFUSED_MESSAGE:
+                raise InvalidOutput(
+                    "investigator asked for a follow-up run with none left"
+                )
             # Refused like a failed run, as the single agent's tool refuses it.
             failed_run_message = FOLLOWUP_REFUSED_MESSAGE
             return text_result("")
@@ -215,7 +229,7 @@ def build_specialists(
         builder.add_node(node, name)
         builder.set_entry_point(name)
     builder.add_node(OwnInputNode(check_evidence), "evidence")
-    builder.add_node(investigator, "investigator")
+    builder.add_node(OwnInputNode(decide), "investigator")
     for name in ANALYSTS:
         # Strands joins incoming edges with OR; wait for both analysts.
         builder.add_edge(name, "evidence", condition=_analysts_completed)
@@ -228,10 +242,8 @@ def build_specialists(
         builder.add_edge(
             "followup", "evidence", lambda _: failed_run_message is not None
         )
-        # Fresh Investigator conversation per round: its input repeats all findings.
-        builder.reset_on_revisit(True)
-        # run_followup enforces the run limit and refuses one request past it; this
-        # stops the graph if the Investigator asks again after the refusal.
+        # run_followup refuses one request past the limits and ends the verdict on the
+        # next; this bounds the graph whatever happens.
         rounds = runtime.followup_run_limit + 1
         builder.set_max_node_executions(
             NODES_PER_ROUND * rounds + NODES_PER_REFUSED_ROUND

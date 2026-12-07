@@ -142,14 +142,18 @@ def _safe(name: str) -> str:
 
 
 def zip_files(files: Files) -> bytes:
-    """A plain zip with sorted entries and fixed times: same input, same bytes."""
+    """A plain zip with sorted entries and fixed times: same input, same bytes.
+
+    Entries are stored, not deflated: DEFLATE output depends on the zlib build, so
+    a rebuild on another machine could miss the manifest's sha256.
+    """
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
         for name in sorted(files):
             data, mode = files[name]
             info = zipfile.ZipInfo(name, _ZIP_TIME)
             info.external_attr = (0o100000 | mode) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info.compress_type = zipfile.ZIP_STORED
             archive.writestr(info, data)
     return buffer.getvalue()
 

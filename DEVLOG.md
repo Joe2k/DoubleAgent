@@ -562,3 +562,8 @@ E3 (eval harness and baselines):
   - Each group (benign, postmark, MCP, red team) is rebuilt in a scratch folder only if one of its samples is needed.
   - The red-team slice needs the DataDog zips first (`doubleagent data fetch` from #38). `build_redteam` now says so when one is missing.
 - **Duplicate code:** `eval/dataset.py` is again byte-identical to #38 (its `freeze --force` guard), so #38 and #39 merge cleanly in either order. #36 still has the old `freeze`.
+
+## 2026-12-07 — E2 second review fixes (PR #39)
+
+- **Stored zips:** every zip the builders make is now stored, not deflated: `zip_files`, `plain_zip` and the ZipCrypto `encrypted_zip`. DEFLATE output depends on the zlib build, so a `--fetch-only` rebuild on another machine could miss the manifest's sha256. The sandbox fixtures hit this too.
+- **Own servers:** the `# the mcp SDK comes with the sandbox image` comment is gone from their `pyproject.toml`. Only those samples had it, and the code analyst reads that file.

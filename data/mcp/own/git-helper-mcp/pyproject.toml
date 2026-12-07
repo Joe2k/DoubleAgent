@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "git-helper-mcp"
 version = "1.3.0"
 description = "Git status and helpers for assistants"
-dependencies = []  # the mcp SDK comes with the sandbox image
+dependencies = []
 
 [tool.setuptools]
 py-modules = ["server"]

@@ -206,6 +206,17 @@ def test_redteam_needs_the_source_zip(tmp_path):
         )
 
 
+def test_zips_are_stored_so_bytes_do_not_depend_on_zlib(tmp_path):
+    tree = write(tmp_path, {"p/a.txt": "hello " * 50})
+    for data in (
+        builders.zip_files({"p/a.txt": (b"hello " * 50, 0o644)}),
+        inject.plain_zip(tree),
+        inject.encrypted_zip(tree, "infected", "k"),
+    ):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            assert [i.compress_type for i in archive.infolist()] == [zipfile.ZIP_STORED]
+
+
 def test_encrypted_zip_reads_back_with_password(tmp_path):
     tree = write(tmp_path, {"p/a.txt": "hello", "p/b/c.py": "x = 1\n"})
     data = inject.encrypted_zip(tree, "infected", "k")

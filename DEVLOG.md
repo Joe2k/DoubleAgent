@@ -441,7 +441,6 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
   ends a 10 KiB record we closed the pipe before podman wrote the second one. The export
   now reads to EOF before closing.
 
-
 ## 2026-12-05
 
 E3 (eval harness and baselines):
@@ -468,8 +467,7 @@ E3 (eval harness and baselines):
   (`eval/guarddog.Containerfile`); MCP servers and skills are scanned as npm or PyPI by language. Not yet built or run
   on the VM: the image, the unzip step and the JSON's `issues` field still need checking there, and the guarddog
   version pinned.
-- `eval run` uses `FakeSandbox --fixtures` until `RealSandbox` (S4) lands.
-
+- `eval run` uses `RealSandbox` with the split's manifest; `--fixtures DIR` swaps in `FakeSandbox`.
 
 ## 2026-12-07 — E3 review fixes (PR #36)
 

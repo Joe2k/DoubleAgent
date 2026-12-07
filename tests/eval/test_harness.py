@@ -305,7 +305,7 @@ def test_findings_checked_against_the_first_report(tmp_path):
     )
     stealer = by_sample(attempts)[STEALER]
     assert (stealer.findings_total, stealer.findings_valid) == (3, 1)
-    assert ["3f0c575b87ad-44136fa355b3678a"] in checked
+    assert [f"{SAMPLES[0].sha256[:12]}-{RunParams().key()}"] in checked
 
 
 def test_failed_first_run_is_an_error_for_every_arm(tmp_path):

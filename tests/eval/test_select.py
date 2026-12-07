@@ -12,6 +12,7 @@ from doubleagent.eval.features import features, package_root
 from doubleagent.eval.select import Criteria, InspectError
 
 CUTOFF = date(2026, 6, 1)
+COMMIT = "c0ffee" + "0" * 34
 CLEAN = {
     "has_install_hook": True,
     "has_import_code": False,
@@ -27,7 +28,7 @@ CLEAN = {
 
 def candidate(name: str, when: str | None = "2026-07-01", version="1.0.0", **inspected):
     path = f"samples/npm/malicious_intent/{name}/{version}/{when}-{name}-v{version}.zip"
-    c = select.parse_path(path)
+    c = select.parse_path(path, COMMIT)
     assert c is not None
     c["date"] = when
     return {**c, **CLEAN, "sha256": "0" * 64, **inspected}
@@ -115,7 +116,8 @@ def test_hand_review_exclusions(tmp_path):
 
 def test_parse_path_npm_pypi_and_skill():
     npm = select.parse_path(
-        "samples/npm/malicious_intent/@scope/pkg/9.9.9/2026-07-02-@scope-pkg-v9.9.9.zip"
+        "samples/npm/malicious_intent/@scope/pkg/9.9.9/2026-07-02-@scope-pkg-v9.9.9.zip",
+        COMMIT,
     )
     assert npm is not None
     assert (npm["ecosystem"], npm["name"], npm["version"], npm["date"]) == (
@@ -126,20 +128,18 @@ def test_parse_path_npm_pypi_and_skill():
     )
     assert npm["id"] == "npm/@scope_pkg-9.9.9"  # no date or -v: looks benign
     assert npm["artifact"] == "npm/2026-07-02-@scope-pkg-v9.9.9.zip"
-    skill = select.parse_path("samples/ai-skills/malicious_intent/evil/evil.zip")
+    skill = select.parse_path(
+        "samples/ai-skills/malicious_intent/evil/evil.zip", COMMIT
+    )
     assert skill is not None
     assert (skill["ecosystem"], skill["name"], skill["date"]) == ("skill", "evil", None)
     assert skill["id"] == "skill/evil"
-    old = select.parse_path("samples/pypi/malicious_intent/EZB/2022-11-14-EZB.zip")
-    assert old is not None
-    assert (old["name"], old["version"], old["date"]) == (
-        "EZB",
-        "unversioned",
-        "2022-11-14",
-    )
-    assert old["id"] == "pypi/EZB"
-    assert select.parse_path("samples/npm/manifest.json") is None
-    assert select.parse_path("samples/ide_extensions/x/y/1/a.zip") is None
+    assert skill["version"] == COMMIT[:12]  # a real-looking version, like benign
+    # Older samples with no version folder are left out: benign ones always have one.
+    old = "samples/pypi/malicious_intent/EZB/2022-11-14-EZB.zip"
+    assert select.parse_path(old, COMMIT) is None
+    assert select.parse_path("samples/npm/manifest.json", COMMIT) is None
+    assert select.parse_path("samples/ide_extensions/x/y/1/a.zip", COMMIT) is None
 
 
 # ------------------------------------------------------------------ features
@@ -303,6 +303,7 @@ PATHS = [
     "samples/pypi/malicious_intent/p1/0.1/2026-07-01-p1-v0.1.zip",
     "samples/pypi/malicious_intent/p2/0.1/2025-01-01-p2-v0.1.zip",
     "samples/npm/manifest.json",
+    "samples/npm/malicious_intent/old/2026-07-09-old.zip",  # no version: left out
 ]
 
 
@@ -349,6 +350,7 @@ def test_run_selection_writes_manifests_and_records(tmp_path):
     assert len(test.samples) == 4 and len(dev.samples) == 3
     assert dataset.load("test", tmp_path / "manifests") == test
     assert "samples/npm/manifest.json" not in fetched
+    assert not any("/old/" in source for source in fetched)
     assert {s.name for s in test.samples}.isdisjoint({s.name for s in dev.samples})
     assert "p1" in {s.name for s in test.samples}  # post-cutoff goes to test
     records = [

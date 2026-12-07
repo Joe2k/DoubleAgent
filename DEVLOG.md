@@ -512,3 +512,10 @@ E3 (eval harness and baselines):
 - **Pinned source:** `selection.jsonl` now records the dataset `commit`, each candidate's `source` path, `artifact` and `sha256`. Zips are read at that commit, not at `HEAD`. `doubleagent data fetch --split test` gets every missing or changed DataDog zip of a split from the recorded commit (fetching the commit into the blobless clone if needed) and checks it against the manifest's sha256. Samples from other datasets are skipped.
 - **Freeze:** `data freeze` refuses to replace a split's frozen digest with a different one unless `--force` is given. Freezing the same digest again is fine.
 - **Duplicate code:** the `freeze --force` change makes `eval/dataset.py` differ from #36 and #39. Whichever PR merges second takes this version.
+
+## 2026-12-07 — E1 second review fix (PR #38)
+
+- **No "unversioned":** agents see `Package: <name> <version>`, and every benign sample has a real version.
+  - DataDog skills now get the dataset commit's first 12 characters as their version, as the benign skills get theirs.
+  - Older npm and PyPI samples with no version folder (268 in the tree) are left out of selection. Plenty of versioned candidates remain.
+  - Skill ids stay `skill/<name>`.

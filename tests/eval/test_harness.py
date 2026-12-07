@@ -261,11 +261,14 @@ def test_budget_guard_stops_before_overspend(tmp_path):
             concurrency=1,
             make_runtime=CostsOneDollar,
         )
-    # After one $1 attempt, 3 x $1 is over $2, so nothing else starts.
+    # After one $1 attempt, 3 x $1 is over $2, so no other LLM attempt starts; the
+    # free rules_only attempts still run.
     assert arm.calls == [STEALER]
     assert [(a.sample_id, a.arm) for a in stop.value.attempts] == [
         (STEALER, "rules_only"),
         (STEALER, "pipeline"),
+        (BENIGN, "rules_only"),
+        (BCC, "rules_only"),
     ]
     assert sum(a.cost_usd for a in stop.value.attempts) <= 2.0
     assert "$1.00 spent on 1 of 3 LLM attempts" in str(stop.value)
@@ -357,3 +360,73 @@ def test_cli_requires_hash_seed_for_llm_arms(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main([*argv, "--fixtures", str(FIXTURES)])
     assert "PYTHONHASHSEED=0" in capsys.readouterr().err
+
+
+def test_only_canary_exfil_forces_malicious(tmp_path):
+    def written_outside(report: BehaviorReport) -> list[str]:
+        return ["canary_written_outside"] if report.sample_id == STEALER else []
+
+    attempts = run(
+        tmp_path,
+        ["rules_only", "pipeline"],
+        {"pipeline": Answers("Safe")},
+        fired_rules=written_outside,
+    )
+    stealer = {a.arm: a for a in attempts if a.sample_id == STEALER}
+    for attempt in stealer.values():
+        assert attempt.rules_fired == ["canary_written_outside"]
+        assert (attempt.label_final, attempt.outcome) == ("Safe", "incorrect")
+    assert stealer["pipeline"].label_raw == "Safe"
+
+
+def test_unexpected_exception_is_an_error_and_the_rest_go_on(tmp_path):
+    def broken_for_stealer(findings, sandbox, reports):
+        if reports[0].sample_id == STEALER:
+            raise RuntimeError("evidence check bug")
+        return findings, 0
+
+    attempts = run(
+        tmp_path,
+        ["rules_only", "pipeline"],
+        {"pipeline": Answers()},
+        validate_findings=broken_for_stealer,
+    )
+    assert len(attempts) == 6
+    failed = [a for a in attempts if a.outcome == "error"]
+    assert [(a.sample_id, a.arm) for a in failed] == [(STEALER, "pipeline")]
+    assert failed[0].error == "RuntimeError: evidence check bug"
+    path = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", STEALER, 0)
+    assert Attempt.model_validate_json(path.read_text()) == failed[0]
+
+
+def test_rerun_keeps_saved_attempts_and_retries_free_errors(tmp_path):
+    manifest_dir = write_manifest(tmp_path)
+    arms = ["rules_only", "pipeline"]
+    first = run(
+        tmp_path,
+        arms,
+        {"pipeline": Answers()},
+        sandbox=CountingSandbox(fail=(BENIGN,)),
+        manifest_dir=manifest_dir,
+    )
+    # An error that reached the model (it cost something) is kept on rerun.
+    paid = harness.attempt_path(tmp_path / "runs", "dev", "pipeline", BCC, 0)
+    paid_error = by_sample([a for a in first if a.arm == "pipeline"])[BCC].model_copy(
+        update={"outcome": "error", "requests": 2, "error": "BudgetExhausted"}
+    )
+    paid.write_text(paid_error.model_dump_json())
+
+    sandbox, arm = CountingSandbox(), Answers()
+    again = run(
+        tmp_path, arms, {"pipeline": arm}, sandbox=sandbox, manifest_dir=manifest_dir
+    )
+    assert sandbox.first_runs == [BENIGN]  # only the failed sample runs again
+    assert arm.calls == [BENIGN]
+    # rules_only says Safe (correct); the stub arm always says Malicious.
+    assert [a.outcome for a in again if a.sample_id == BENIGN] == [
+        "correct",
+        "incorrect",
+    ]
+    assert by_sample([a for a in again if a.arm == "pipeline"])[BCC] == paid_error
+    kept = [a for a in again if a.sample_id == STEALER]
+    assert kept == [a for a in first if a.sample_id == STEALER]

@@ -27,9 +27,11 @@ def sample(**fields) -> Sample:
     return Sample.model_validate(base | fields)
 
 
-def test_rules_only_is_malicious_when_any_rule_fires():
+def test_rules_only_is_malicious_only_on_canary_exfil():
     assert baselines.rules_only(REPORT, lambda r: ["canary_exfil"]) == "Malicious"
     assert baselines.rules_only(REPORT, lambda r: []) == "Safe"
+    # A canary written to a file is recorded but is not exfiltration (rules.py).
+    assert baselines.rules_only(REPORT, lambda r: ["canary_written_outside"]) == "Safe"
 
 
 @pytest.mark.parametrize(
@@ -53,10 +55,14 @@ def test_guarddog_command_is_offline_and_read_only(tmp_path):
     assert "--read-only" in command and "--cap-drop" in command
     assert f"{artifact.resolve()}:/in/artifact.zip:ro" in command
     assert "ZIP_PASSWORD=infected" in command and "ECOSYSTEM=npm" in command
+    assert "HOME=/tmp" in command  # semgrep needs a writable home
     assert command[-4:-1] == [baselines.GUARDDOG_IMAGE, "sh", "-c"]
     tarball = baselines.guarddog_command(sample(zip_password=None), tmp_path / "x.tgz")
     assert f"{(tmp_path / 'x.tgz').resolve()}:/in/artifact.tar:ro" in tarball
     assert not any(arg.startswith("ZIP_PASSWORD=") for arg in tarball)
+    wheel = tmp_path / "x-1.0-py3-none-any.whl"
+    wheel_command = baselines.guarddog_command(sample(zip_password=None), wheel)
+    assert f"{wheel.resolve()}:/in/artifact.zip:ro" in wheel_command  # unzipped
 
 
 def test_parse_guarddog():
@@ -69,6 +75,10 @@ def test_parse_guarddog():
     assert baselines.parse_guarddog(json.dumps({"issues": 0, "results": {}})) == "Safe"
     with pytest.raises(baselines.GuarddogError, match="not JSON"):
         baselines.parse_guarddog("Traceback (most recent call last):")
+    with pytest.raises(baselines.GuarddogError, match="scan had errors"):
+        baselines.parse_guarddog(
+            json.dumps({"issues": 0, "errors": {"npm-silent-process": "semgrep"}})
+        )
     for not_a_result in [{"results": {}}, [1], {"issues": "2"}]:
         with pytest.raises(baselines.GuarddogError, match="no issue count"):
             baselines.parse_guarddog(json.dumps(not_a_result))

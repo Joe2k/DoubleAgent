@@ -5,11 +5,16 @@
 - LLM arms get a fresh `Runtime` and their own `llm_compat.trace_session()` recording to
   `runs/<split>/<arm>/<sample_id>.<repeat>.jsonl`.
 - Hard rules override an LLM arm's label: `label_raw` is the arm's answer, `label_final`
-  is Malicious when a rule fired. A failed attempt has no label, never Safe.
+  is Malicious when a forcing rule (`baselines.FORCING_RULES`) fired. A failed attempt
+  has no label, never Safe. Every fired rule is still recorded in `rules_fired`.
 - Arms, hard rules and the evidence check are passed in, so tests use stubs and the
   harness never waits on the sandbox or agents tracks.
 - The budget guard projects (mean cost per LLM attempt) x (LLM attempts left) before
-  each LLM attempt and stops starting new ones once that passes the budget.
+  each LLM attempt and stops starting new ones once that passes the budget. The free
+  baselines keep running.
+- An unexpected exception in one attempt becomes that attempt's `error`; the others go
+  on. A rerun reuses every attempt whose JSON is already there, except errors that
+  made no model request (sandbox, GuardDog or harness failures), which are retried.
 
 Run with PYTHONHASHSEED=0 in the environment when Python starts (Graph join order).
 """
@@ -192,9 +197,19 @@ async def run(
 
     async def one(repeat: int, sample: Sample, arm: str) -> Attempt | None:
         async with slots:  # FIFO, so attempts start in job order
-            if not plan.budget.check():  # once tripped, nothing new starts
-                return None
-            attempt = await _attempt(plan, sample, arm, repeat)
+            path = attempt_path(runs_dir, split, arm, sample.id, repeat)
+            attempt = _saved(path, sample)
+            if attempt is None:
+                # Once tripped, no new LLM attempt starts; the baselines are free.
+                if arm in LLM_ARMS and not plan.budget.check():
+                    return None
+                try:
+                    attempt = await _attempt(plan, sample, arm, repeat)
+                except Exception as e:  # noqa: BLE001 -- a harness bug; the rest go on
+                    attempt = _blank(
+                        sample, arm, repeat, "error", error=f"{type(e).__name__}: {e}"
+                    )
+                    _write(path, attempt)
             if arm in LLM_ARMS:
                 plan.budget.finished += 1
                 plan.budget.spent_usd += attempt.cost_usd
@@ -210,6 +225,23 @@ async def run(
             attempts,
         )
     return attempts
+
+
+def _saved(path: Path, sample: Sample) -> Attempt | None:
+    """The attempt already saved at `path`, if a rerun should keep it.
+
+    An error with no model request is retried, so is a file that does not parse or
+    belongs to a sample that changed since.
+    """
+    try:
+        attempt = Attempt.model_validate_json(path.read_text())
+    except OSError, ValueError:
+        return None
+    if attempt.sample_id != sample.id or attempt.label_true != sample.label:
+        return None
+    if attempt.outcome == "error" and attempt.requests == 0:
+        return None
+    return attempt
 
 
 def attempt_path(
@@ -306,7 +338,8 @@ async def _llm_attempt(
         error = error or "arm returned no Verdict"
     else:
         label_raw = verdict.label
-        label_final = "Malicious" if first.rules_fired else label_raw
+        forced = baselines.forces_malicious(first.rules_fired)
+        label_final = "Malicious" if forced else label_raw
         outcome = _score(sample.label, label_final)
         # Same check for every arm, while the sandbox that ran any follow-ups is open.
         valid, _ = await asyncio.to_thread(

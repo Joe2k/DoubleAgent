@@ -6,3 +6,4 @@ RUN apt-get update \
     && pip install --no-cache-dir guarddog
 # Pin guarddog to the version this image first builds with, and note it in DEVLOG.md.
 USER 1000:1000
+# The root filesystem is read-only at scan time; baselines.py sets HOME=/tmp (tmpfs).

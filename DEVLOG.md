@@ -469,3 +469,13 @@ E3 (eval harness and baselines):
   on the VM: the image, the unzip step and the JSON's `issues` field still need checking there, and the guarddog
   version pinned.
 - `eval run` uses `FakeSandbox --fixtures` until `RealSandbox` (S4) lands.
+
+
+## 2026-12-07 — E3 review fixes (PR #36)
+
+- GuardDog: `.whl` artifacts are unzipped like `.zip` (a wheel is a zip). Before, the benign PyPI wheels from E2 went to `tar` and every scan failed. `HOME=/tmp` (tmpfs) so semgrep can write its cache under `--read-only`. A result with a non-empty `errors` raises `GuarddogError`, so a partly failed scan is an `error` attempt, not Safe.
+- Only `canary_exfil` forces Malicious (`baselines.FORCING_RULES`), for `rules_only` and for the LLM-label override. `canary_written_outside` is still recorded in `rules_fired`; `rules.py` says it does not mean exfiltration.
+- The budget guard is checked only before LLM attempts. Once it trips, `rules_only` and `guarddog` still run for every sample.
+- An exception escaping an attempt (a harness or evidence-check bug) becomes that attempt's `error` JSON. Before, it cancelled the whole TaskGroup.
+- Reruns reuse saved attempts: an attempt whose JSON exists, parses and matches the sample is returned as is, and counts toward the budget guard. Errors with `requests == 0` (first-run, GuardDog or harness failures) are retried; anything that reached a model is kept, so a rerun never pays twice. To redo an attempt, delete its JSON.
+- Merged current main (agents A4, #40); `./check.sh` passes on Linux with 221 tests.

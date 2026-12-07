@@ -45,16 +45,18 @@ _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})-")
 _SAFE = re.compile(r"[^A-Za-z0-9._@+-]")
 _EXCLUSION = re.compile(r"^- `([^`]+)`: (.+)$")
 
+# Appended to features.py's source, so every name it binds starts with `_da_`: one that
+# features.py also defines (its `_json` helper) would replace it.
 _INSPECT_MAIN = """
-import importlib.util as _util, json as _json, os as _os
-_spec = _util.spec_from_file_location("da_archive", "/da/driver/archive.py")
-_archive = _util.module_from_spec(_spec)
-_spec.loader.exec_module(_archive)
-_root = _archive.prepare(
+import importlib.util as _da_util, json as _da_json, os as _da_os
+_da_spec = _da_util.spec_from_file_location("da_archive", "/da/driver/archive.py")
+_da_archive = _da_util.module_from_spec(_da_spec)
+_da_spec.loader.exec_module(_da_archive)
+_da_root = _da_archive.prepare(
     Path("/input/artifact"), Path("/tmp/da-source"),
-    _os.environ.get("DA_ZIP_PASSWORD") or None,
+    _da_os.environ.get("DA_ZIP_PASSWORD") or None,
 )
-print(_json.dumps(features(_root, _os.environ["DA_ECOSYSTEM"])))
+print(_da_json.dumps(features(_da_root, _da_os.environ["DA_ECOSYSTEM"])))
 """
 
 

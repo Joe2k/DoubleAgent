@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import platform
@@ -264,6 +265,19 @@ def test_inspect_runs_without_network_and_mounts_read_only(tmp_path):
     assert "--network=none" in command and "--cap-drop=all" in command
     assert f"{artifact.resolve()}:/input/artifact:ro,z" in command
     assert "def features(" in command[-1] and command[-3:-1] == ["-I", "-c"]
+
+
+def test_inspect_script_does_not_shadow_features():
+    # The container runs features.py's source with _INSPECT_MAIN appended.
+    from doubleagent.eval import features as features_module
+
+    bound = set()
+    for node in ast.walk(ast.parse(select._INSPECT_MAIN)):
+        if isinstance(node, ast.alias):
+            bound.add(node.asname or node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound.add(node.id)
+    assert bound and not bound & set(vars(features_module))
 
 
 def test_inspect_rejects_bad_output(tmp_path):

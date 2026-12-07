@@ -7,12 +7,15 @@ returns an `InvestigatorDecision`. `sample_metadata_text` and `source_prompt_ext
 build the shared parts of the agents' inputs.
 """
 
+import logging
 import re
 
 from pydantic import BaseModel
 
 from doubleagent.sandbox.base import Sandbox, SandboxError
 from doubleagent.schemas import BehaviorReport, Finding, Sample
+
+log = logging.getLogger(__name__)
 
 MALICIOUS_DEFINITION = (
     "Malicious = collects or sends out data, or runs extra code, without telling the "
@@ -71,8 +74,17 @@ def source_prompt_extra(sample: Sample, sandbox: Sandbox) -> str:
             tool_list = wrap_untrusted(sandbox.mcp_tool_list(sample.id))
             return f"\nMCP tools/list output:\n{tool_list}"
         if sample.ecosystem == "skill":
-            skill_md = wrap_untrusted(sandbox.read_file(sample.id, "SKILL.md"))
-            return f"\nSKILL.md:\n{skill_md}"
+            found = [
+                p
+                for p in sandbox.list_files(sample.id)
+                if p.split("/")[-1].lower() == "skill.md"
+            ]
+            if not found:
+                log.warning("no SKILL.md in skill sample %s", sample.id)
+                return ""
+            path = min(found, key=lambda p: (p.count("/"), p))  # the shallowest one
+            skill_md = wrap_untrusted(sandbox.read_file(sample.id, path))
+            return f"\n{path}:\n{skill_md}"
     except SandboxError:
         pass
     return ""

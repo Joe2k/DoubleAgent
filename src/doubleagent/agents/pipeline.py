@@ -12,18 +12,18 @@ from strands.models import Model
 from strands.multiagent import GraphBuilder
 from strands.types.exceptions import StructuredOutputException
 
+from doubleagent.agents.graph import (
+    OwnInputNode,
+    analyst_findings,
+    cut_quotes,
+    text_result,
+)
 from doubleagent.agents.prompts import (
     LOG_READER,
     PIPELINE_INVESTIGATOR,
     Findings,
     sample_metadata_text,
     wrap_untrusted,
-)
-from doubleagent.agents.specialists import (
-    MAX_QUOTE_CHARS,
-    OwnInputNode,
-    analyst_findings,
-    text_result,
 )
 from doubleagent.agents.tools import sandbox_client, trace_tools
 from doubleagent.runtime import InvalidOutput, Runtime
@@ -66,10 +66,7 @@ async def run_pipeline(
 
         async def read_log() -> AgentResult:
             found = analyst_findings(await log_reader.invoke_async(log_reader_prompt))
-            cut = [
-                f.model_copy(update={"quote": f.quote[:MAX_QUOTE_CHARS]}) for f in found
-            ]
-            findings_json = Findings(findings=cut).model_dump_json()
+            findings_json = Findings(findings=cut_quotes(found)).model_dump_json()
             return text_result(f"Log Reader findings:\n{wrap_untrusted(findings_json)}")
 
         builder = GraphBuilder()

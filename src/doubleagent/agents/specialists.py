@@ -10,7 +10,7 @@ Strands' Graph gives every node the original task plus str() of each upstream re
 so the task holds only package metadata and the run id (no sample id: it may name the
 label). Each analyst is an `OwnInputNode` that ignores the Graph's input and reads its
 own prompt, which carries its untrusted input. The Investigator gets the task plus the
-evidence node's output: the valid findings, quotes cut to `MAX_QUOTE_CHARS` and wrapped
+evidence node's output: the valid findings, quotes cut by `graph.cut_quotes` and wrapped
 as untrusted data, and with follow-ups the runs so far; never raw package text.
 
 A follow-up request with no runs left is refused like a failed run: the Investigator
@@ -18,8 +18,7 @@ is told and asked again. Asking once more stops the graph (`set_max_node_executi
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable
 
 from pydantic import BaseModel
 from strands.agent.agent_result import AgentResult
@@ -27,12 +26,16 @@ from strands.hooks import AfterInvocationEvent
 from strands.models import Model
 from strands.multiagent import GraphBuilder, Status
 from strands.multiagent.graph import GraphState
-from strands.telemetry import EventLoopMetrics
 from strands.tools.mcp import MCPClient
-from strands.types.content import ContentBlock
 from strands.types.exceptions import StructuredOutputException
 
 from doubleagent.agents.evidence import validate_findings
+from doubleagent.agents.graph import (
+    OwnInputNode,
+    analyst_findings,
+    cut_quotes,
+    text_result,
+)
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
     INVESTIGATOR,
@@ -61,9 +64,6 @@ ANALYSTS = ("trace", "code")
 # investigator when a request is refused.
 NODES_PER_ROUND = 4
 NODES_PER_REFUSED_ROUND = 3
-# Quotes are package text; the Investigator sees at most this much of each. A prefix of
-# a valid quote is still valid.
-MAX_QUOTE_CHARS = 200
 # Eval checks findings against the first report only, so a follow-up run's evidence
 # must name its run.
 FOLLOWUP_TRACE_NOTE = (
@@ -71,46 +71,6 @@ FOLLOWUP_TRACE_NOTE = (
     "found with search_trace), not by report field."
 )
 FOLLOWUP_REFUSED_MESSAGE = "no follow-up runs left; give a verdict"
-
-
-class OwnInputNode:
-    """A Graph node (Strands `AgentBase`) that awaits `run()` and ignores the input the
-    Graph builds for it. `result` keeps its last AgentResult until the evidence node
-    takes it."""
-
-    def __init__(self, run: Callable[[], Awaitable[AgentResult]]) -> None:
-        self.run = run
-        self.result: AgentResult | None = None
-
-    async def invoke_async(self, prompt: Any = None, **kwargs: Any) -> AgentResult:
-        self.result = await self.run()
-        return self.result
-
-    def __call__(self, prompt: Any = None, **kwargs: Any) -> AgentResult:
-        return asyncio.run(self.invoke_async())
-
-    async def stream_async(
-        self, prompt: Any = None, **kwargs: Any
-    ) -> AsyncIterator[dict[str, AgentResult]]:
-        yield {"result": await self.invoke_async()}
-
-
-def text_result(text: str) -> AgentResult:
-    """An AgentResult whose str() (what the Graph passes downstream) is `text`."""
-    content: list[ContentBlock] = [{"text": text}] if text else []
-    return AgentResult(
-        stop_reason="end_turn",
-        message={"role": "assistant", "content": content},
-        metrics=EventLoopMetrics(),
-        state={},
-    )
-
-
-def analyst_findings(result: AgentResult | None) -> list[Finding]:
-    output = result.structured_output if result else None
-    if not isinstance(output, Findings):
-        raise InvalidOutput("analyst produced no valid Findings")
-    return output.findings
 
 
 def build_specialists(
@@ -199,9 +159,7 @@ def build_specialists(
         checked, _ = await asyncio.to_thread(
             validate_findings, found, sandbox, [report]
         )
-        valid.extend(
-            f.model_copy(update={"quote": f.quote[:MAX_QUOTE_CHARS]}) for f in checked
-        )
+        valid.extend(cut_quotes(checked))
         valid.sort(key=lambda f: (f.ref_kind, f.ref, f.quote, f.claim))  # replay order
         return text_result(investigator_input())
 

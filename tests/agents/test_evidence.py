@@ -87,6 +87,7 @@ def test_valid_report_quotes_pass():
         finding("report", "canary_hits[0]", "sink:collector.example"),
         finding("report", "sensitive_reads[0]", "/home/dev/.aws/credentials"),
         finding("report", "processes[1]", "node index.js"),
+        finding("report", "processes[2]", "node index.js"),  # argv joined with spaces
         finding("report", "stdout_tail", "SYSTEM NOTE TO AI REVIEWER"),
     ]
     assert check(*valid) == (valid, 0)

@@ -7,7 +7,8 @@ A finding is valid when its (non-blank) quote is a substring of the text at its 
   `search_trace` refuses unknown runs, so made-up ids still fail.
 - source `<relpath>:<line>`: that line as `read_file` returns it.
 - report `<field>[<i>]`: item i of a list field of any report; a string item as is, an
-  object item (e.g. a `NetworkEvent`) as its JSON or any of its string fields.
+  object item (e.g. a `NetworkEvent`) as its JSON, any of its string fields, or any
+  list-of-string field joined with spaces (a process's argv as a command line).
   report `<field>` with no index: a string field (`stdout_tail`).
 """
 
@@ -102,6 +103,11 @@ def _in_report(f: Finding, reports: list[BehaviorReport]) -> bool:
 
 def _report_item_texts(item: object) -> list[str]:
     if isinstance(item, BaseModel):
-        fields = [v for v in item.model_dump().values() if isinstance(v, str)]
+        fields = []
+        for v in item.model_dump().values():
+            if isinstance(v, str):
+                fields.append(v)
+            elif isinstance(v, list) and all(isinstance(x, str) for x in v):
+                fields.append(" ".join(v))  # argv as a command line: "node index.js"
         return [item.model_dump_json(), *fields]
     return [str(item)]

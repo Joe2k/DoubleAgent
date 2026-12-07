@@ -44,3 +44,16 @@ Agents track (A1-A5: tools, pipeline, specialists, single agent, follow-ups), af
 - The Investigator no longer gets `sample_id` (no tools need it there). Eval: sample ids must be neutral anyway.
 - Sandbox: `RealSandbox` must keep follow-up traces searchable after the verdict (the harness checks them), and keep
   `run_sample` error text to its own words (the Investigator sees it unwrapped).
+
+## 2026-12-06
+
+Agents review fixes:
+
+- Report citations: a list field (a process's `argv`) also matches as one space-joined string, so `node index.js`
+  cites `processes[2]`. Before, only the compact JSON matched and correct findings were dropped.
+- SKILL.md is found with `list_files` (shallowest copy) instead of assumed at the root; a skill without one logs a
+  warning.
+- The Graph helpers both architectures use (`OwnInputNode`, `text_result`, `analyst_findings`, quote cutting) moved
+  from `specialists.py` to `agents/graph.py`.
+- Kept: the private `mcp.client._memory` import. mcp 2.x has no public in-memory transport Strands accepts; the
+  version is pinned and the tool tests would catch a breaking upgrade.

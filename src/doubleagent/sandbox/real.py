@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 from pathlib import Path
+from typing import Literal
 
 from doubleagent.sandbox import report, runner
 from doubleagent.sandbox.base import MAX_READ_LINES, BadRequest, Sandbox, UnknownSample
@@ -15,8 +16,13 @@ log = logging.getLogger(__name__)
 
 
 class RealSandbox(Sandbox):
-    def __init__(self, samples: dict[str, Sample]):
+    def __init__(
+        self,
+        samples: dict[str, Sample],
+        dependencies: Literal["full", "exact"] = "full",
+    ):
         self.samples = samples
+        self.dependencies = dependencies  # the box every run uses, whatever is asked
         self._runs: dict[str, Path] = {}
         self._readers: dict[str, SourceReader] = {}
         self._lock = threading.Lock()
@@ -47,6 +53,7 @@ class RealSandbox(Sandbox):
 
     def run_sample(self, sample_id: str, params: RunParams) -> BehaviorReport:
         sample = self._sample(sample_id)
+        params = params.model_copy(update={"dependencies": self.dependencies})
         try:
             raw = runner.run_in_sandbox(sample, params)
         except BadRequest:

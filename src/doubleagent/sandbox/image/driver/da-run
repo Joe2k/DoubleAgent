@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -121,6 +122,24 @@ def run_phase(phase, ecosystem):
             # npm runs a dependency's install hooks, skips its devDependencies, and
             # --install-links copies the folder instead of symlinking it.
             APP.mkdir(exist_ok=True)
+            tarballs = sorted(DEPS.glob("*.tgz"))
+            if (DEPS / "package-lock.json").is_file():
+                # A full tree resolved before the run: npm installs exactly that
+                # lockfile, taking every tarball from its cache.
+                for name in ("package.json", "package-lock.json"):
+                    shutil.copy(DEPS / name, APP / name)
+                if tarballs:
+                    run(
+                        "npm",
+                        "cache",
+                        "add",
+                        "--offline",
+                        "--cache",
+                        str(WORK / "npm-cache"),
+                        *tarballs,
+                        cwd=APP,
+                    )
+                tarballs = []
             run(
                 "npm",
                 "install",
@@ -133,7 +152,7 @@ def run_phase(phase, ecosystem):
                 "--legacy-peer-deps",
                 "--foreground-scripts",  # npm otherwise hides install-script output
                 str(root),
-                *sorted(DEPS.glob("*.tgz")),
+                *tarballs,
                 cwd=APP,
             )
         else:

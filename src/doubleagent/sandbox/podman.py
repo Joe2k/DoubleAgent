@@ -153,6 +153,21 @@ def run_container(
             _export_output(evidence_volume, out_dir)
 
 
+def run_online(
+    image: str, argv: list[str], *, out_dir: Path, env: dict[str, str], timeout_s: float
+) -> ContainerResult:
+    """Like run_container, hardened the same, but on podman's default network with
+    internet and no sink. Only for resolve.py, which gets no sample and runs no package
+    code; samples always run through run_container."""
+    with scratch_volume(64) as evidence_volume:
+        try:
+            return _execute(
+                image, argv, out_dir, env, timeout_s, None, None, None, evidence_volume
+            )
+        finally:
+            _export_output(evidence_volume, out_dir)
+
+
 def _export_output(volume: str, out_dir: Path) -> None:
     """Copy regular, top-level evidence after the target has stopped."""
     holder = volume.replace("da-work-", "da-holder-", 1)
@@ -197,11 +212,9 @@ def _execute(
 ):
     name = "da-target-" + uuid.uuid4().hex
     out_dir.mkdir(parents=True, exist_ok=True)
+    network = ["--network", sink.network, "--dns", sink.ip] if sink else []
     opts = [
-        "--network",
-        sink.network,
-        "--dns",
-        sink.ip,
+        *network,
         "--hostname=dev-laptop",
         "--tmpfs=/home/dev:rw,exec,size=256m,U,mode=0700",
         "-v",

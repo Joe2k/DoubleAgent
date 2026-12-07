@@ -1,0 +1,73 @@
+"""The default box installs a sample's full dependency tree, resolved before the run."""
+
+import json
+
+import pytest
+from test_runner import podman_ready, sample  # noqa: F401  (a fixture, used below)
+
+from doubleagent.sandbox import runner
+from doubleagent.schemas import RunParams
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+@pytest.mark.parametrize(
+    ("name", "ecosystem"), [("npm-ranges", "npm"), ("pypi-ranges", "pypi")]
+)
+def test_range_dependencies_install_offline_only_in_the_full_box(
+    tmp_path, monkeypatch, name, ecosystem
+):
+    fixture = sample(tmp_path, monkeypatch, name, ecosystem)
+    full = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (full.dir / "stderr.log").read_text()
+    assert full.phases["import"].exit_code == 0, errors
+    assert "RANGES_OK" in (full.dir / "stdout.log").read_text()
+    assert "resolution failed" not in errors
+
+    exact = runner.run_in_sandbox(
+        fixture, RunParams(phases=("install", "import"), dependencies="exact")
+    )
+    assert exact.phases["import"].exit_code != 0  # ranges can't be staged as pins
+    assert "dependency staging failed" in (exact.dir / "stderr.log").read_text()
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+@pytest.mark.parametrize(
+    ("output", "request_"),
+    [
+        # What a registry package could itself depend on: a tarball URL, a git repo.
+        ("package-lock.json", {"dependencies": {"x": "https://example.com/x.tgz"}}),
+        ("package-lock.json", {"dependencies": {"ini": "github:npm/ini"}}),
+        (
+            "package-lock.json",
+            {"dependencies": {"y": "git+https://github.com/npm/ini"}},
+        ),
+        ("pip-report.json", ["x @ https://example.com/x-1.0-py3-none-any.whl"]),
+    ],
+)
+def test_resolver_reaches_only_the_registries(tmp_path, output, request_):
+    result = runner.podman.run_online(
+        "localhost/doubleagent-target:latest",
+        ["/opt/venv/bin/python", "-I", "/da/driver/resolve.py", output],
+        out_dir=tmp_path,
+        env={"DA_RESOLVE": json.dumps(request_)},
+        timeout_s=120,
+    )
+    errors = (tmp_path / "stderr.log").read_text()
+    assert result.exit_code != 0, errors
+    assert not (tmp_path / output).exists()
+    assert "404" not in errors  # the outside host never answered: nothing got there
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+def test_only_this_platforms_optional_binaries_are_staged(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch, "npm-platform", "npm")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (raw.dir / "stderr.log").read_text()
+    assert raw.phases["import"].exit_code == 0, errors
+    assert "PLATFORM_OK" in (raw.dir / "stdout.log").read_text()
+    (tree,) = runner.DEPS.glob("*-full")
+    # esbuild itself and @esbuild/linux-arm64; not the other 20+ platforms.
+    assert len(list(tree.glob("*.tgz"))) == 2

@@ -103,3 +103,11 @@ def test_nan_args_rejected():
 
 def test_key_ignores_explicit_defaults():
     assert RunParams().key() == RunParams(clock_offset_days=0, env_set={}).key()
+
+
+def test_full_dependencies_are_the_default_and_keep_run_ids():
+    assert RunParams().dependencies == "full"
+    assert RunParams().key() == RunParams(dependencies="full").key()
+    assert RunParams().key() != RunParams(dependencies="exact").key()
+    with pytest.raises(ValidationError):
+        RunParams(dependencies="live")  # ty: ignore[invalid-argument-type]

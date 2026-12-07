@@ -600,3 +600,44 @@ E3 (eval harness and baselines):
 - **Rebased onto main (E1–E3 merged):**
   - `eval report` sits next to `eval run` in the `eval` group and reads the manifest with `dataset.load`.
   - It dispatches before `eval run`'s `--fixtures` check, since `report` has no `--fixtures`.
+
+## 2026-12-07 — Full dependencies as the default box
+
+Staging took only exact pins of dependency-free packages, so most real packages (and
+every JS MCP server in the eval) ran without their dependencies. The default run now
+installs the full tree; `RunParams(dependencies="exact")` keeps the old box so the two
+can be compared.
+
+- How: the no-network metadata step lists every declared dependency with its spec. The
+  host checks them (registry names and version ranges only: no URL, path, git or alias)
+  and builds a manifest from them. A container with network but **no sample** resolves
+  that manifest: `npm install --package-lock-only --ignore-scripts`, or
+  `pip install --dry-run --only-binary=:all: --report`. No package code runs there.
+  The host downloads every listed tarball/wheel from the registries and checks its
+  sha512/sha256 (max 400 packages, 256 MiB). The install phase stays offline: npm
+  installs the lockfile from its cache, pip uses `--find-links`.
+- Registries only: a registry package can itself depend on a tarball URL or a git repo,
+  so the resolver's HTTP(S) proxy points nowhere (`127.0.0.1:9`) except for the three
+  registry hosts, and npm's git is `/bin/false`. Before this, a test resolution of a
+  URL dependency reached example.com; now it fails before leaving the container.
+- Once per sample: the resolved tree is kept in `runs/deps/<sha256>-full/` and reused,
+  so every arm and repeat sees the same dependencies.
+- Fallback: resolution fails (a removed package, a git dependency, sdist-only PyPI
+  deps) → `stderr.log` says so and exact pins are tried → then no deps, as before.
+- Cache: the default isn't in `RunParams.key()`, so run ids are unchanged; runs cached
+  before this change have no `dependencies` entry in `complete.json` and are rebuilt.
+- Checked in the Lima VM: `debug@^4` (and its `ms`) and `rich>=13` + `termcolor>=2`
+  (and `markdown-it-py`) install offline and import; the same samples fail to import in
+  the exact box. The timebomb fixture's `left-pad@^1.3.0` now installs too. The three
+  recorded fake fixtures have no resolvable dependencies, so they were not re-recorded.
+- Not done: date-pinned resolution (`Sample` has no publish date; npm `--before` / uv
+  `--exclude-newer` if results drift), live-network installs (B2).
+- Review follow-up: `--package-lock-only` lists every platform's optional binaries
+  (esbuild has 20+), so staging now skips optional entries whose os/cpu/libc rule out
+  linux/arm64 glibc, as npm does offline; a real esbuild install stages 2 tarballs
+  instead of hitting the size limit and falling back. A run whose full resolution
+  failed is no longer cached, since the failure may be a network blip. `RealSandbox`
+  takes the box (`dependencies`) and applies it to every run, so an agent's follow-up
+  can't switch boxes. Kept: one git/URL dependency still drops the whole list, because
+  npm's offline install would then fail on it before any install hook runs, while
+  without `/deps` the hooks run directly.

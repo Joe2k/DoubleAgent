@@ -436,3 +436,7 @@ repo mounted writable, uv + Python 3.14 inside. Podman work from parallel worktr
   that lost nothing. The VM probe that fills `/out` still gets the mark (64.0 MiB used).
   The podman CI job moved to `podman.yml` and runs only when sandbox, eval, schema or
   dependency files change; it isn't a required check, so skipping it blocks nothing.
+- The occasional "could not export container evidence" with no reason was podman `cp`
+  dying of SIGPIPE: Python's tar reader stops at the first end block, and when that block
+  ends a 10 KiB record we closed the pipe before podman wrote the second one. The export
+  now reads to EOF before closing.

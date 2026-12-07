@@ -182,6 +182,9 @@ def _export_output(volume: str, out_dir: Path) -> None:
                 if data is not None:
                     with data, (out_dir / name.name).open("xb") as output:
                         shutil.copyfileobj(data, output)
+        # tarfile stops at the first end block; podman dies of SIGPIPE if the rest is unread.
+        while copy.stdout.read(65536):
+            pass
         copy.stdout.close()
         if copy.wait(timeout=15):
             errors.seek(0)

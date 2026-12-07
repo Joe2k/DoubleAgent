@@ -212,7 +212,14 @@ def run_phase(phase, ecosystem):
     if language == "js":
         root = installed_js_root(root)
         if phase == "import":
+            failed = len(FAILURES)
             run("node", "-e", "require(process.cwd())", cwd=root)
+            if len(FAILURES) > failed:
+                # The package did not load (e.g. a broken ES module build), so none of
+                # its dependencies ran either; a payload can sit in one. Load each.
+                manifest = json.loads((root / "package.json").read_text())
+                for name in manifest.get("dependencies") or {}:
+                    run("node", "-e", "require(process.argv[1])", name, cwd=root)
         else:
             bins = json.loads((root / "package.json").read_text()).get("bin", {})
             for binary in [bins] if isinstance(bins, str) else bins.values():

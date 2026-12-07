@@ -71,3 +71,23 @@ def test_only_this_platforms_optional_binaries_are_staged(tmp_path, monkeypatch)
     (tree,) = runner.DEPS.glob("*-full")
     # esbuild itself and @esbuild/linux-arm64; not the other 20+ platforms.
     assert len(list(tree.glob("*.tgz"))) == 2
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+@pytest.mark.parametrize(
+    ("name", "ecosystem", "dependency"),
+    [
+        ("npm-broken-import", "npm", b"node_modules/debug/"),
+        ("pypi-broken-import", "pypi", b"site-packages/termcolor/"),
+    ],
+)
+def test_a_package_that_fails_to_import_still_loads_its_dependencies(
+    tmp_path, monkeypatch, name, ecosystem, dependency
+):
+    """A payload in a dependency runs at import; a broken package must not hide it."""
+    fixture = sample(tmp_path, monkeypatch, name, ecosystem)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    assert raw.phases["import"].exit_code != 0  # the package itself still failed
+    traces = b"".join(t.read_bytes() for t in raw.dir.glob("trace.import.*"))
+    assert dependency in traces, (raw.dir / "stderr.log").read_text()

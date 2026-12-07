@@ -1,7 +1,9 @@
 import argparse
 import asyncio
 import os
+import subprocess
 from contextlib import ExitStack
+from datetime import date
 from pathlib import Path
 
 from doubleagent.sandbox import runner
@@ -51,7 +53,33 @@ def main(argv: list[str] | None = None) -> None:
         "instead of running samples in Podman",
     )
 
+    data = sub.add_parser("data").add_subparsers(dest="data_cmd", required=True)
+    select = data.add_parser(
+        "select", help="choose DataDog samples into dev.json and test.json"
+    )
+    select.add_argument("--seed", type=int, default=0)
+    select.add_argument(
+        "--cutoff",
+        type=date.fromisoformat,
+        default=None,
+        help="prefer samples discovered on or after this date (YYYY-MM-DD)",
+    )
+    select.add_argument("--test", type=_sizes, default="npm=23,pypi=22,skill=8")
+    select.add_argument("--dev", type=_sizes, default="npm=8,pypi=8,skill=4")
+    freeze = data.add_parser("freeze", help="record a split's digest in FROZEN")
+    freeze.add_argument("--split", default="test", choices=["dev", "test", "redteam"])
+    freeze.add_argument(
+        "--force", action="store_true", help="replace a different frozen digest"
+    )
+    fetch = data.add_parser(
+        "fetch", help="get a split's missing DataDog zips and check their sha256"
+    )
+    fetch.add_argument("--split", default="test", choices=["dev", "test", "redteam"])
+
     args = parser.parse_args(argv)
+    if args.cmd == "data":
+        _data(parser, args)
+        return
     if args.fixtures is not None and not args.fixtures.is_dir():
         parser.error(f"--fixtures: not a directory: {args.fixtures}")
     if args.cmd == "eval":
@@ -112,6 +140,46 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         by_outcome[a.outcome] = by_outcome.get(a.outcome, 0) + 1
     cost = sum(a.cost_usd for a in attempts)
     print(f"{len(attempts)} attempts, ${cost:.2f}: {by_outcome}")
+
+
+def _sizes(text: str) -> dict[str, int]:
+    """`npm=8,pypi=8,skill=4` -> {"npm": 8, ...}."""
+    out = {}
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        ecosystem, _, n = part.partition("=")
+        if ecosystem not in ("npm", "pypi", "skill") or not n.isdigit():
+            raise argparse.ArgumentTypeError(f"expected ecosystem=n, got {part!r}")
+        out[ecosystem] = int(n)
+    return out
+
+
+def _data(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    from doubleagent.eval import dataset, select
+
+    if args.data_cmd == "freeze":
+        try:
+            digest = dataset.freeze(args.split, force=args.force)
+        except (OSError, ValueError) as e:
+            parser.error(str(e))
+        print(f"{args.split} frozen: {digest}")
+        return
+    if args.data_cmd == "fetch":
+        try:
+            got = select.fetch_split(args.split)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            parser.error(str(e))
+        print(f"{args.split}: fetched {len(got)} zips")
+        return
+    try:
+        manifests = select.run_selection(
+            {"test": args.test, "dev": args.dev},
+            seed=args.seed,
+            cutoff=args.cutoff or select.DEFAULT_CUTOFF,
+        )
+    except ValueError as e:
+        parser.error(str(e))
+    for split, manifest in manifests.items():
+        print(f"{split}: {len(manifest.samples)} samples")
 
 
 if __name__ == "__main__":

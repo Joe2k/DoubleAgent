@@ -323,6 +323,9 @@ def podman_ready():
     [
         ("npm-benign", "npm", "NPM_BIN_OK"),
         ("pypi-benign", "pypi", "PYPI_BIN_OK"),
+        # DataDog's layout: wrapper folders and a package_info file around the package.
+        ("npm-wrapped", "npm", "NPM_BIN_OK"),
+        ("pypi-wrapped", "pypi", "PYPI_BIN_OK"),
         ("skill-benign", "skill", "SKILL_OK"),
         ("mcp-benign", "mcp", "MCP_OK"),
     ],
@@ -435,6 +438,17 @@ def test_skill_script_dns_query_logged(tmp_path, monkeypatch, podman_ready):
     fixture = sample(tmp_path, monkeypatch, "skill-curl", "skill")
     raw = runner.run_in_sandbox(fixture)
     assert "evil.example" in (raw.dir / "sink/dns.log").read_text()
+
+
+@pytest.mark.podman
+def test_skill_script_using_requests_reaches_the_sink(
+    tmp_path, monkeypatch, podman_ready
+):
+    """Skills declare no dependencies; common ones like requests come with the image."""
+    fixture = sample(tmp_path, monkeypatch, "skill-requests", "skill")
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["execute"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert "notes-sync.example" in (raw.dir / "sink/dns.log").read_text()
 
 
 @pytest.mark.podman

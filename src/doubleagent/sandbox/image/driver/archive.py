@@ -8,6 +8,14 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 MAX_BYTES = 96 * 1024 * 1024
+PACKAGE_MARKERS = {
+    "package.json",
+    "setup.py",
+    "pyproject.toml",
+    "setup.cfg",
+    "PKG-INFO",
+    "SKILL.md",
+}
 MAX_ENTRIES = 8000
 
 
@@ -125,13 +133,23 @@ def prepare(artifact: Path, dest: Path, password: str | None = None) -> Path:
             shutil.copyfile(packed, wheels / wheel_name)
             return root
         contents = sorted(root.iterdir())
-        # npm tarballs and Python sdists normally have a single common directory.
-        if (
-            len(contents) == 1
-            and contents[0].is_dir()
-            and contents[0].name not in {"scripts", "src", "lib", "assets", "bin"}
-        ):
-            root = contents[0].resolve()
+        # npm tarballs and sdists wrap the package in one folder; DataDog adds more
+        # (tmp/tmpXXXX/<name>/ or <date>-<name>-v<version>/), with a package_info
+        # file next to it. Step down until a folder holds the package itself.
+        for _ in range(8):
+            folders = [p for p in contents if p.is_dir()]
+            if (
+                any(p.name in PACKAGE_MARKERS for p in contents)
+                or len(folders) != 1
+                or folders[0].name in {"scripts", "src", "lib", "assets", "bin"}
+                or any(
+                    not p.name.startswith("package_info-")
+                    for p in contents
+                    if p.is_file()
+                )
+            ):
+                break
+            root = folders[0].resolve()
             contents = sorted(root.iterdir())
         if len(contents) != 1 or not contents[0].is_file():
             return root

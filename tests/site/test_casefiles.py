@@ -102,3 +102,51 @@ def test_report_from_finds_report_in_any_call():
     assert casefiles.report_from(calls) == report
     with pytest.raises(ValueError):
         casefiles.report_from(calls[:1])
+
+
+RAW = Path(__file__).parents[1] / "fixtures" / "raw" / "benign"
+
+
+def test_trace_excerpt_clips_at_trace_edges():
+    from doubleagent.sandbox import report
+
+    last = max(n for n, _ in report.trace_rows(RAW))
+    got = casefiles.trace_excerpt(RAW, {1, last}, context=2)
+    numbers = [int(line.split(":")[1]) for line in got]
+    assert numbers == sorted(set(numbers))
+    assert numbers == [1, 2, 3, last - 2, last - 1, last]
+    assert got[0].startswith(f"{RAW.name}:1: ")
+    assert len(casefiles.trace_excerpt(RAW, set(range(1, last)), cap=10)) == 10
+
+
+def test_trace_lines_for_reads_single_and_range_refs():
+    findings = [
+        {"ref_kind": "trace", "ref": "abc-def:12", "quote": "x"},
+        {"ref_kind": "trace", "ref": "abc-def:20-22", "quote": "x"},
+        {"ref_kind": "trace", "ref": "other-run:5", "quote": "x"},
+        {"ref_kind": "source", "ref": "index.js:3", "quote": "x"},
+        {"ref_kind": "trace", "ref": "abc-def:junk", "quote": "x"},
+        {"ref_kind": "trace", "ref": "abc-def:1-99999999", "quote": "x"},
+    ]
+    assert casefiles.trace_lines_for(findings, "abc-def") == {12, 20, 21, 22}
+
+
+def test_sandbox_stage_tolerates_missing_sink_logs(tmp_path):
+    import shutil
+
+    run = tmp_path / RAW.name
+    shutil.copytree(RAW, run)
+    shutil.rmtree(run / "sink")
+    (run / "stderr.log").unlink()
+    stage = casefiles.sandbox_stage(run, {1})
+    assert stage["dns"] == [] and stage["conn"] == [] and stage["stderr"] == []
+    assert set(stage["phases"]) == {"install", "import", "execute"}
+    assert "DA_TEST_TOKEN" in stage["canaries"]
+    assert stage["trace"][0].startswith(f"{RAW.name}:1: ")
+
+
+def test_leaks_finds_key_prefix_value_and_host_paths():
+    assert casefiles.leaks("clean /home/dev/.npmrc text", "secret123") == []
+    text = "sk-or-v1-x secret123 /Users/me /home/me.linux/x"
+    assert casefiles.leaks(text, "secret123") == ["sk-or-", "key", "/Users/", "/home/"]
+    assert casefiles.leaks("anything", None) == []

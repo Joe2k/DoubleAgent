@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fakes import RoleModel, findings
+from pydantic import ValidationError
 
 from doubleagent.agents import specialists
 from doubleagent.agents.graph import INVESTIGATOR_REQUESTS
@@ -219,11 +220,27 @@ def test_followups_live(root: Path, sample_dir: str):
     assert verdict.label in ("Safe", "Malicious")
 
 
-def test_investigator_must_name_both_choices():
-    """Models skip optional fields; a decision with only a reason looped until the
-    request limit."""
-    required = InvestigatorChoice.model_json_schema()["required"]
-    assert {"verdict", "followup_run", "reason"} <= set(required)
+def test_the_choice_not_taken_may_be_left_out():
+    """Strands drops nullable fields from the tool's required list, so the model is told
+    only `reason` is required and often sends just the choice it took."""
+    verdict = SAFE["input"]["verdict"]
+    assert InvestigatorChoice.model_validate(
+        {"reason": "r", "verdict": verdict}
+    ).verdict
+    run_only = {"reason": "r", "followup_run": {"clock_offset_days": 30}}
+    assert InvestigatorChoice.model_validate(run_only).followup_run
+    only_verdict = {
+        "name": "InvestigatorChoice",
+        "input": {"reason": "r", "verdict": verdict},
+    }
+    model = roles(trace=[findings()], code=[findings()], inv=[only_verdict])
+    assert run(model, Runtime()).label == "Safe"
+    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) == 1
+
+
+def test_a_reason_alone_is_retried_with_a_clear_message():
+    with pytest.raises(ValidationError, match="the verdict field"):
+        InvestigatorChoice.model_validate({"reason": "so I give a verdict"})
     model = roles(
         trace=[findings()],
         code=[findings()],

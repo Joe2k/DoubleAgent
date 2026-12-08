@@ -10,16 +10,14 @@ build the shared parts of the agents' inputs.
 import logging
 import re
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from doubleagent.sandbox.base import Sandbox, SandboxError
 from doubleagent.schemas import (
     BehaviorReport,
     Finding,
     InvestigatorDecision,
-    RunParams,
     Sample,
-    Verdict,
 )
 
 log = logging.getLogger(__name__)
@@ -38,13 +36,28 @@ class Findings(BaseModel):
     findings: list[Finding]
 
 
-class InvestigatorChoice(InvestigatorDecision):
-    """What the Investigator with follow-ups returns: an InvestigatorDecision with both
-    choices required (null for the one not taken). Models skip optional fields, and a
-    decision with only a reason failed validation until the request limit."""
+NO_CHOICE_MESSAGE = (
+    "a reason alone is not an answer: put your Verdict in the verdict field, or the "
+    "parameters of one more run in the followup_run field"
+)
 
-    verdict: Verdict | None
-    followup_run: RunParams | None
+
+class InvestigatorChoice(InvestigatorDecision):
+    """Your answer: a reason plus exactly one of verdict (your Verdict) or followup_run
+    (one more sandbox run). A reason alone is not an answer."""
+
+    # The model may leave out the choice it did not take: Strands drops nullable fields
+    # from the tool's required list, so requiring both rejected good verdicts.
+    @model_validator(mode="before")
+    @classmethod
+    def _has_a_choice(cls, data: object) -> object:
+        if (
+            isinstance(data, dict)
+            and data.get("verdict") is None
+            and data.get("followup_run") is None
+        ):
+            raise ValueError(NO_CHOICE_MESSAGE)
+        return data
 
 
 _OPEN_OR_CLOSE_TAG = re.compile(r"<(?=\s*/?\s*untrusted_data)", re.IGNORECASE)

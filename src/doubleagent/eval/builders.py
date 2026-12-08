@@ -590,19 +590,23 @@ def build_manifests(
     malicious samples. Frozen splits are never rewritten.
     """
     frozen = dataset._read_frozen(manifest_dir)
-    if refrozen := sorted({"test", "redteam", "dev"} & set(frozen)):
+    if refrozen := sorted({"test", "redteam"} & set(frozen)):
         raise ValueError(f"refusing to rebuild frozen split(s): {refrozen}")
     test = _with_built(
         "test", manifest_dir, [*build_benign(), *build_pair(), *build_mcp()], seed
     )
     out = {"test": test}
-    # Dev before the slow red-team build, so an overlap with test fails fast.
+    # Dev before the slow red-team build, so an overlap with test fails fast. A frozen
+    # dev is kept as it is, but still checked.
     if (manifest_dir / "dev.json").is_file():
-        out["dev"] = _with_built("dev", manifest_dir, build_dev())
+        if "dev" in frozen:
+            dev = dataset.load("dev", manifest_dir)
+        else:
+            dev = out["dev"] = _with_built("dev", manifest_dir, build_dev())
         packages = {(s.ecosystem, s.name) for s in test.samples}
         if shared := sorted(
             f"{s.ecosystem}/{s.name}"
-            for s in out["dev"].samples
+            for s in dev.samples
             if (s.ecosystem, s.name) in packages
         ):
             raise ValueError(f"dev and test share {', '.join(shared)}")

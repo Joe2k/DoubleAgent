@@ -641,3 +641,39 @@ def test_fetch_built_rebuilds_missing_dev_samples(tmp_path):
     )
     assert got == ["npm/ms-2"]
     assert (samples / "npm/ms-2.tgz").read_bytes() == b"tgz"
+
+
+def test_a_frozen_dev_is_kept_but_still_checked_against_test(tmp_path):
+    manifest_dir = tmp_path / "manifests"
+    manifest_dir.mkdir()
+    picked = stealers(tmp_path)
+    (manifest_dir / "test.json").write_text(
+        Manifest(split="test", seed=3, samples=picked[:2]).model_dump_json()
+    )
+    frozen_dev = Manifest(split="dev", seed=3, samples=picked[2:])
+    (manifest_dir / "dev.json").write_text(frozen_dev.model_dump_json())
+    dataset.freeze("dev", manifest_dir)
+    pm0, pm1 = (
+        picked[0].model_copy(
+            update={"id": f"mcp/pm{i}", "name": f"pm{i}", "dataset": "postmark"}
+        )
+        for i in range(2)
+    )
+
+    def build(test_extra: list[Sample]):
+        return builders.build_manifests(
+            redteam=0,
+            seed=0,
+            manifest_dir=manifest_dir,
+            build_benign=lambda: test_extra,
+            build_pair=lambda: (pm0, pm1),
+            build_mcp=list,
+            build_injected=lambda m, n, s: [],
+            build_dev=lambda: pytest.fail("a frozen dev is not rebuilt"),
+        )
+
+    built = build([])
+    assert "dev" not in built
+    assert dataset.load("dev", manifest_dir) == frozen_dev
+    with pytest.raises(ValueError, match="dev and test share npm/"):
+        build([picked[2].model_copy(update={"id": "npm/again-1", "dataset": "x"})])

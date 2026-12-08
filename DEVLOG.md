@@ -797,3 +797,18 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - Eval: a frozen dev split no longer blocks `data build`; it is kept and still checked
   against test.
 - The MCP READMEs no longer call our malicious servers harmless outside the sandbox.
+
+## 2026-12-07 — Before the test split
+
+- Cached sandbox runs are keyed by the image ids and the source of `runner.py`,
+  `podman.py` and `canaries.py`, so any edit there or an image rebuild starts fresh runs.
+  Arms run on different days could then judge different reports for the same sample.
+  The test split therefore runs all six arms in one `eval run`, with the sandbox code and
+  images frozen until it is done.
+- `small` and `large` are the same model (`deepseek/deepseek-v4.1-flash-1017`), picked
+  for cost and reliable tool calls. The analyst/judge split compares roles, not model
+  sizes; don't describe it as small vs. large.
+- Small check of all six arms on 6 dev samples (4 malicious, 2 safe) with the PR code:
+  36 attempts, no errors or invalid answers, $0.25. single_agent, specialists and
+  followups got all 6 right; pipeline missed the malicious skill (no source tools),
+  guarddog flagged `ms`, and rules_only missed all four malicious samples.

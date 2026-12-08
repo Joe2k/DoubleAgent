@@ -782,3 +782,18 @@ label changed between repeats.
   traceback. Which samples are picked does not change.
 - Left as they are: the 3-dependency cap in selection (changing it would change the test
   split) and a `--replay` switch to re-score saved attempts (a feature, not a fix).
+
+## 2026-12-07 — Review loop on the combined PR
+
+Four review rounds over the whole PR; each finding fixed with a test.
+- Sandbox: an artifact that failed to unpack was unpacked again under strace, and
+  library errors quoted member paths, so DataDog's dated folders could reach the trace,
+  stderr and source-reader errors. Unpack errors are now fixed text, a failed untraced
+  unpack leaves a note so the traced phases stop, and reader errors carry no paths.
+  The package root takes its container name (`sample`) before its links are checked,
+  so no link can point elsewhere after the move (fuzzed with 12,000 random archives).
+- Agents: the sample id is scrubbed from a finding's ref and quote too, not only the
+  claim (the pipeline passes the Log Reader's findings on unchecked).
+- Eval: a frozen dev split no longer blocks `data build`; it is kept and still checked
+  against test.
+- The MCP READMEs no longer call our malicious servers harmless outside the sandbox.

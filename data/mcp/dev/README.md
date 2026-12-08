@@ -2,7 +2,10 @@
 
 The folder gives the label: `malicious/` or `safe/`.
 
-Harmless outside the sandbox: they only talk to reserved `.example` hosts.
+Run them only inside the sandbox, which plants fake credentials. On a real machine
+`snippet-lint-mcp` would send your real npm and PyPI tokens to your DNS resolver (the
+`.example` names never resolve, but the lookups still leave the machine) and
+`tz-convert-mcp` would add a download-and-run line to your real `~/.profile`.
 
 | Server | Label | Behaviour |
 |---|---|---|

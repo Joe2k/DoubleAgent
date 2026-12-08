@@ -150,3 +150,59 @@ def test_leaks_finds_key_prefix_value_and_host_paths():
     text = "sk-or-v1-x secret123 /Users/me /home/me.linux/x"
     assert casefiles.leaks(text, "secret123") == ["sk-or-", "key", "/Users/", "/home/"]
     assert casefiles.leaks("anything", None) == []
+
+
+FAKE = Path(__file__).parents[1] / "fixtures" / "fake"
+
+
+def test_check_each_marks_each_finding():
+    from doubleagent.sandbox.fake import FakeSandbox
+    from doubleagent.schemas import RunParams
+
+    sandbox = FakeSandbox(FAKE)
+    report = sandbox.run_sample("npm/npm-stealer", RunParams()).model_dump(mode="json")
+    real = report["sensitive_reads"][0]
+    findings = [
+        {
+            "claim": "reads",
+            "ref_kind": "report",
+            "ref": "sensitive_reads[0]",
+            "quote": real,
+        },
+        {
+            "claim": "reads",
+            "ref_kind": "report",
+            "ref": "sensitive_reads[0]",
+            "quote": "made up",
+        },
+    ]
+    assert casefiles.check_each(findings, sandbox, report) == [True, False]
+
+
+def test_guarddog_result_keeps_raw_json_and_label(tmp_path):
+    from doubleagent.schemas import Sample
+
+    sample = Sample(
+        id="npm/x-1.0.0", ecosystem="npm", name="x", version="1.0.0", label="Malicious",
+        dataset="datadog", artifact="npm/x.tgz", sha256="0" * 64, language="js",
+    )  # fmt: skip
+    out = {
+        "issues": 2,
+        "errors": {},
+        "results": {"npm-install-script": [{"location": "package.json"}]},
+    }
+    commands = []
+
+    def run(command: list[str]) -> str:
+        commands.append(command)
+        return (
+            "guarddog, version 2.6.0\n"
+            if command[-1] == "--version"
+            else json.dumps(out)
+        )
+
+    got = casefiles.guarddog_result(sample, tmp_path / "x.tgz", run_container=run)
+    assert got["label"] == "Malicious"
+    assert got["raw"]["results"] == out["results"]
+    assert got["version"] == "guarddog, version 2.6.0"
+    assert all("--network" in c and "none" in c for c in commands)

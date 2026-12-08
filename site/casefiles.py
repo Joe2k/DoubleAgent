@@ -10,8 +10,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from doubleagent.agents.evidence import MAX_RANGE_LINES
+from doubleagent.agents.evidence import MAX_RANGE_LINES, validate_findings
+from doubleagent.eval import baselines
 from doubleagent.sandbox import canaries, report
+from doubleagent.sandbox.base import Sandbox
+from doubleagent.schemas import BehaviorReport, Finding, Sample
 
 # First line of each role's instructions. Order matters: single_agent's starts like
 # the Investigator's, so it is checked first.
@@ -159,3 +162,27 @@ def leaks(text: str, key: str | None) -> list[str]:
         ("/home/", re.search(r"/home/(?!dev/)", text) is not None),
     ]
     return [name for name, hit in checks if hit]
+
+
+def check_each(findings: list[dict], sandbox: Sandbox, report: dict) -> list[bool]:
+    """The real evidence check, one finding at a time: True when it is kept."""
+    reports = [BehaviorReport.model_validate(report)]
+    return [
+        bool(validate_findings([Finding(**f)], sandbox, reports)[0]) for f in findings
+    ]
+
+
+def guarddog_result(
+    sample: Sample, artifact: Path, run_container=baselines._run_podman
+) -> dict:
+    """GuardDog's raw JSON, label and version, from the same offline container the eval uses."""
+    out = run_container(baselines.guarddog_command(sample, artifact))
+    version = run_container(
+        ["podman", "run", "--rm", "--network", "none", baselines.GUARDDOG_IMAGE]
+        + ["guarddog", "--version"]
+    )
+    return {
+        "label": baselines.parse_guarddog(out),
+        "raw": json.loads(out),
+        "version": version.strip(),
+    }

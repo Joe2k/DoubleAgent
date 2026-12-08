@@ -237,7 +237,6 @@
        "rules"
       ]
      ],
-     "branch": null,
      "stages": {
       "rules": {
        "fired": [],
@@ -262,7 +261,6 @@
        "guarddog"
       ]
      ],
-     "branch": null,
      "stages": {
       "guarddog": {
        "label": "Malicious",
@@ -653,11 +651,13 @@
        "sandbox",
        "report",
        "agent",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -970,11 +970,13 @@
        "report",
        "log",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -1531,11 +1533,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -2448,11 +2452,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -3641,7 +3647,6 @@
        "rules"
       ]
      ],
-     "branch": null,
      "stages": {
       "rules": {
        "fired": [
@@ -3668,7 +3673,6 @@
        "guarddog"
       ]
      ],
-     "branch": null,
      "stages": {
       "guarddog": {
        "label": "Malicious",
@@ -3890,11 +3894,13 @@
        "sandbox",
        "report",
        "agent",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -4225,11 +4231,13 @@
        "report",
        "log",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -4802,11 +4810,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -5659,11 +5669,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -6895,7 +6907,6 @@
        "rules"
       ]
      ],
-     "branch": null,
      "stages": {
       "rules": {
        "fired": [
@@ -6922,7 +6933,6 @@
        "guarddog"
       ]
      ],
-     "branch": null,
      "stages": {
       "guarddog": {
        "label": "Malicious",
@@ -7082,11 +7092,13 @@
        "sandbox",
        "report",
        "agent",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -7428,11 +7440,13 @@
        "report",
        "log",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -8018,11 +8032,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -8933,11 +8949,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [
@@ -10033,7 +10051,6 @@
        "rules"
       ]
      ],
-     "branch": null,
      "stages": {
       "rules": {
        "fired": [],
@@ -10058,7 +10075,6 @@
        "guarddog"
       ]
      ],
-     "branch": null,
      "stages": {
       "guarddog": {
        "label": "Malicious",
@@ -10190,11 +10206,13 @@
        "sandbox",
        "report",
        "agent",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -10568,11 +10586,13 @@
        "report",
        "log",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -11146,11 +11166,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -12191,11 +12213,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -13520,7 +13544,6 @@
        "rules"
       ]
      ],
-     "branch": null,
      "stages": {
       "rules": {
        "fired": [],
@@ -13545,7 +13568,6 @@
        "guarddog"
       ]
      ],
-     "branch": null,
      "stages": {
       "guarddog": {
        "label": "Malicious",
@@ -13786,11 +13808,13 @@
        "sandbox",
        "report",
        "agent",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -14231,11 +14255,13 @@
        "report",
        "log",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -14757,11 +14783,13 @@
        ],
        "check",
        "investigator",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],
@@ -15709,11 +15737,13 @@
        "trace@2",
        "check@2",
        "investigator@2",
-       "evidence",
+       [
+        "evidence",
+        "rules"
+       ],
        "verdict"
       ]
      ],
-     "branch": "rules",
      "stages": {
       "rules": {
        "fired": [],

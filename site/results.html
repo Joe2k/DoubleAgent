@@ -116,7 +116,8 @@ function rows() {
     (!q || s.name.toLowerCase().includes(q)) && (!eco || s.eco === eco) && (!truth || s.truth === truth) &&
     (!wrong || (wrong === "*" ? D.arms.some((a) => bad(s, a)) : bad(s, wrong))));
   $("rows").replaceChildren(...shown.map((s) => el("tr", {},
-    el("td", { class: "name" }, s.name, el("small", { text: s.version })),
+    el("td", { class: "name" }, s.name, el("small", { text: s.version }),
+      el("span", { class: "mob" }, el("span", { class: "tag", text: ECO[s.eco] || s.eco }), el("span", { class: "truth" + (s.truth === "Safe" ? " safe" : ""), text: s.truth.toUpperCase() }))),
     el("td", {}, el("span", { class: "tag", text: ECO[s.eco] || s.eco })),
     el("td", {}, el("span", { class: "truth" + (s.truth === "Safe" ? " safe" : ""), text: s.truth.toUpperCase() })),
     ...D.arms.map((a) => el("td", {}, el("span", { class: "marks" }, ...s.arms[a].map(mark)))))));

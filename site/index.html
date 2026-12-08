@@ -51,7 +51,6 @@
   <div class="eyebrow">Steps</div>
   <div class="rounds" id="rounds" role="group" aria-label="Round" hidden></div>
   <div class="flow" id="flow"></div>
-  <div class="branch" id="branch" hidden></div>
   <p class="desc" id="desc" aria-live="polite"></p>
   <div class="panes">
     <div class="pane"><header>INPUT <span class="src" id="insrc"></span></header><pre id="in" tabindex="0" aria-label="Step input"></pre></div>
@@ -81,7 +80,7 @@ const labelOf = (s) => (s.startsWith("sandbox@") ? "Follow-up run" : NODES[base(
 function describe(arm, s, A) {
   const n = A.rounds.length, r = roundOf(s), left = A.stages[s]?.runs_left;
   const D = {
-    package: "The package as published: its file list and main metadata file, as the first AI agent read them.",
+    package: "The package as published: its file list and main metadata file.",
     sandbox: r > 1
       ? "Runs the package again in the sandbox, with the settings the Investigator asked for, to catch payloads that stay hidden on a normal run."
       : "Installs, imports and runs the package in a container with no internet. Fake secrets are planted, and a fake internet answers and logs every DNS lookup and connection.",
@@ -106,7 +105,7 @@ function describe(arm, s, A) {
     evidence: "Code, no AI: rechecks every quote in the verdict, the same way for every method. It sets the verified count and never changes the label.",
     rules: arm === "rules_only"
       ? "Code, no AI: fixed checks on the report. This method says Malicious only if a planted secret reached the fake internet (canary_exfil), else Safe."
-      : "Code, no AI: fixed checks on the first run's report. If a planted secret reached the fake internet (canary_exfil), the verdict is forced to Malicious. Other rules are only recorded.",
+      : "Code, no AI: fixed checks on the first run's report, worked out right after that run. If a planted secret reached the fake internet (canary_exfil), the verdict is forced to Malicious; other rules are only recorded.",
     guarddog: "GuardDog, an open-source scanner, matches the package files against its rules. No sandbox, no AI.",
     verdict: "The final answer: the AI's label, or Malicious if the canary_exfil hard rule fired.",
   };
@@ -140,7 +139,7 @@ function put(pre, parts) {
 }
 const json = (v) => JSON.stringify(v, null, 2);
 const head = (t) => ["# " + t + "\n", "c"];
-const allStages = (A) => [...A.rounds.flat(2), ...(A.branch ? [A.branch] : [])];
+const allStages = (A) => A.rounds.flat(2);
 const firstOf = (chain) => chain.flat().find((s) => NODES[base(s)][3]) || chain.flat()[0];
 
 function textOf(item) {
@@ -179,7 +178,8 @@ function panes(C, A, stage) {
     case "package": {
       const p = S.package, inp = [head("list_files"), (p.files || "(not listed)").trim() + "\n\n"];
       if (p.meta) inp.push(head("read_file " + p.meta.path), p.meta.text.trim());
-      return { in: inp, out: [["Goes to the sandbox and the AI agents.", "c"]], inSrc: "agent tool results", outSrc: "" };
+      const to = { guarddog: "Goes to GuardDog.", rules_only: "Goes to the sandbox." }[state.arm] || "Goes to the sandbox and the AI agents.";
+      return { in: inp, out: [[to, "c"]], inSrc: "as an agent's tools listed it", outSrc: "" };
     }
     case "sandbox": {
       const r = roundOf(stage), run = r > 1 ? A.stages["report@" + r] : S.report;
@@ -200,14 +200,14 @@ function panes(C, A, stage) {
       if (!st) return { in: [["(no verdict)", "c"]], out: none, inSrc: "", outSrc: "" };
       const out = st.findings.flatMap((f, i) => [[st.kept[i] ? "KEPT     " : "DROPPED  ", st.kept[i] ? "s" : "h"], f.ref + "\n"]);
       if (st.passed !== undefined) out.push("\n", [`→ ${st.passed} findings go to the Investigator${roundOf(stage) > 1 ? " (all rounds)" : ""}`, "k"]);
-      return { in: [json(st.findings)], out, inSrc: base(stage) === "check" ? "analysts' findings" : "verdict findings", outSrc: "rerun" };
+      return { in: [json(st.findings)], out, inSrc: base(stage) === "check" ? "analysts' findings" : "verdict findings", outSrc: "re-run for this page" };
     }
     case "rules":
       return { in: [json(S.report)], out: [json(st)], inSrc: "first run's report", outSrc: "attempt" };
     case "guarddog":
       return {
         in: [head("list_files"), (S.package.files || "").trim()],
-        out: [head(st.version), json(st.raw)], inSrc: "package", outSrc: "rerun",
+        out: [head(st.version), json(st.raw)], inSrc: "package", outSrc: "re-run for this page",
       };
     case "verdict": {
       if (!st) return { in: none, out: [["(no verdict)", "c"]], inSrc: "", outSrc: "" };
@@ -223,26 +223,27 @@ function panes(C, A, stage) {
       return {
         in: [head("instructions"), st.input.instructions.trim() + "\n\n", head("prompt"), msg],
         out: conversation(st.output),
-        inSrc: "llm log", outSrc: `${st.calls} calls · $${st.cost.toFixed(4)}`,
+        inSrc: "llm log", outSrc: `${st.calls} call${st.calls === 1 ? "" : "s"} · $${st.cost.toFixed(4)}`,
       };
     }
   }
 }
 
-function stampFor(C, A) {
-  if (A.correct) return [C.truth.toUpperCase(), C.truth === "Safe"];
-  return [C.truth === "Malicious" ? "MISSED" : "FALSE ALARM", true];
+function stampFor(C, A) { // [word, class]: red Malicious, blue Safe, amber when the method got it wrong
+  if (A.correct) return [C.truth.toUpperCase(), C.truth === "Safe" ? " blue" : ""];
+  return [C.truth === "Malicious" ? "MISSED" : "FALSE ALARM", " wrong"];
 }
 
 function render() {
   const C = CASES[state.c], A = C.arms[state.arm];
   if (!allStages(A).includes(state.stage)) state.stage = firstOf(A.rounds[0]);
-  const n = A.rounds.length, r = A.rounds.findIndex((ch) => ch.flat().includes(state.stage)) + 1 || n; // the branch joins the last round
+  const n = A.rounds.length, r = A.rounds.findIndex((ch) => ch.flat().includes(state.stage)) + 1;
 
   $("cases").replaceChildren(...CASES.map((x, i) => {
     const b = el("button", { class: "case", "aria-pressed": String(i === state.c), "data-key": "case-" + i },
       el("span", { class: "eco", text: `CASE ${String(i + 1).padStart(3, "0")} · ${x.eco.toUpperCase()}` }),
       el("span", { class: "nm", text: x.name }),
+      x.arms.followups.rounds.length > 1 ? el("span", { class: "fu" }, icon("loop"), "follow-up run") : null,
       el("span", { class: "res", "aria-hidden": "true" }, ...ARMS.map((a) => el("b", { class: x.arms[a].correct ? "" : "x" }))),
       el("span", { class: "sr", text: `, ${ARMS.filter((a) => x.arms[a].correct).length} of 6 methods right` }));
     b.onclick = () => go({ c: i });
@@ -251,8 +252,8 @@ function render() {
   $("cid").textContent = `Case ${String(state.c + 1).padStart(3, "0")} · ${C.eco}`;
   $("title").textContent = `${C.name} ${C.version}`;
   $("blurb").textContent = C.blurb;
-  const [word, blue] = stampFor(C, A), stamp = $("stamp");
-  stamp.hidden = false; stamp.textContent = word; stamp.className = "stamp" + (blue ? " blue" : "");
+  const [word, tone] = stampFor(C, A), stamp = $("stamp");
+  stamp.hidden = false; stamp.textContent = word; stamp.className = "stamp" + tone;
   stamp.style.animation = "none"; void stamp.offsetHeight; stamp.style.animation = "";
 
   $("tabs").replaceChildren(...ARMS.map((a) => {
@@ -265,15 +266,17 @@ function render() {
   $("sheet").setAttribute("aria-labelledby", "tab-" + state.arm);
 
   // Rounds: only the follow-ups method can loop back for another run.
-  const rounds = $("rounds");
+  const rounds = $("rounds"), shown = CASES.findIndex((x) => x.arms.followups.rounds.length > 1);
   rounds.hidden = state.arm !== "followups";
-  rounds.replaceChildren(...A.rounds.map((chain, i) => {
+  rounds.replaceChildren(...(n > 1 ? A.rounds.map((chain, i) => {
     const b = el("button", { class: "round", "aria-pressed": String(i + 1 === r), "data-key": "round-" + (i + 1) },
       el("b", { text: `Round ${i + 1}` }), el("span", { text: i ? "follow-up run" : "first run" }));
     b.onclick = () => go({ stage: i ? chain[0] : firstOf(chain) }); // a follow-up round opens on its run
     return b;
-  }), el("span", { class: "note", text: n === 1 ? "No follow-up run needed: the Investigator decided on the first run."
-    : r > 1 ? `Round ${r} runs the package again with ${changes(A.stages["report@" + r].params)}.` : `The Investigator asked for ${n - 1} follow-up run${n > 2 ? "s" : ""}.` }));
+  }) : []), n === 1 ? el("span", { class: "note" }, "One round: the Investigator decided without a follow-up run. ",
+    shown >= 0 ? el("a", { href: `#${shown + 1}/followups`, text: `See case ${String(shown + 1).padStart(3, "0")} for one.` }) : null)
+    : el("span", { class: "note", text: r > 1 ? `Round ${r} runs the package again with ${changes(A.stages["report@" + r].params)}.` : `The Investigator asked for ${n - 1} follow-up run${n > 2 ? "s" : ""}.` }));
+
 
   let k = 0;
   const node = (s) => {
@@ -283,8 +286,9 @@ function render() {
     b.onclick = () => go({ stage: s });
     return b;
   };
-  const hand = (text, to, back) => {
-    const b = el("button", { class: "hand" + (back ? " back" : ""), "data-key": "hand-" + to }, icon("loop"), el("span", { text }));
+  const hand = (text, to, back) => { // back: icon only, the round tabs above name it
+    const b = el("button", { class: "hand" + (back ? " back" : ""), "data-key": "hand-" + to, title: text },
+      icon("loop"), el("span", { class: back ? "sr" : "", text }));
     b.onclick = () => go({ stage: to > 1 ? A.rounds[to - 1][0] : firstOf(A.rounds[0]) });
     return b;
   };
@@ -295,12 +299,7 @@ function render() {
 
   centerStep();
 
-  const branch = $("branch");
-  branch.hidden = !A.branch || r !== n;
-  branch.replaceChildren(...(A.branch ? [el("span", { class: "lbl", text: "Side branch · from the first Report" }), el("div", { class: "wire", "aria-hidden": "true" }),
-    node(A.branch), el("div", { class: "wire", "aria-hidden": "true" }), el("span", { class: "lbl", text: "can force the Verdict to Malicious" })] : []));
-
-  $("desc").replaceChildren(el("b", { text: labelOf(state.stage) + (n > 1 && state.stage !== A.branch ? ` · round ${r}` : "") }), " " + describe(state.arm, state.stage, A));
+  $("desc").replaceChildren(el("b", { text: labelOf(state.stage) + (n > 1 && state.stage !== "rules" ? ` · round ${r}` : "") }), " " + describe(state.arm, state.stage, A));
 
   const p = panes(C, A, state.stage);
   put($("in"), p.in); put($("out"), p.out);
@@ -316,15 +315,20 @@ function render() {
   const chips = [`$${A.cost.toFixed(4)}`, `${Math.round(A.seconds)} s`];
   if (A.calls) chips.push(`${A.calls} model calls`);
   if (n > 1) chips.push(`${n - 1} follow-up run${n > 2 ? "s" : ""}`);
-  if (A.findings_total) chips.push(`${A.findings_valid}/${A.findings_total} verified`);
+  if (A.findings_total) chips.push(`verdict quotes: ${A.findings_valid}/${A.findings_total} verified`);
   if (A.rules_fired.length) chips.push("rule: " + A.rules_fired.join(", "));
   $("meta").replaceChildren(...chips.map((t) => el("span", { class: "chip", text: t })));
 }
 
 // Keep the chosen step in view when the row of steps scrolls sideways.
+function inView(row, on) {
+  if (!on) return;
+  const left = on.offsetLeft, right = left + on.offsetWidth;
+  if (left < row.scrollLeft || right > row.scrollLeft + row.clientWidth) row.scrollLeft = left - (row.clientWidth - on.offsetWidth) / 2;
+}
 function centerStep() {
-  const flow = $("flow"), on = flow.querySelector('[aria-pressed="true"]');
-  if (on) flow.scrollLeft = on.offsetLeft - (flow.clientWidth - on.offsetWidth) / 2;
+  inView($("flow"), $("flow").querySelector('[aria-pressed="true"]'));
+  inView($("tabs"), $("tabs").querySelector('[aria-selected="true"]'));
 }
 document.fonts?.ready.then(centerStep); // steps widen once the web fonts arrive
 

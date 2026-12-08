@@ -309,7 +309,7 @@ FIRST_ROUND: dict[str, list] = {
 }  # fmt: skip
 FIRST_ROUND["followups"] = FIRST_ROUND["specialists"]
 FOLLOWUP_ROUND = ["sandbox", "report", "trace", "check", "investigator"]
-FINAL = ["evidence", "verdict"]  # after the last round; hard rules are a side branch
+FINAL = [["evidence", "rules"], "verdict"]  # both run after the AI answers
 STAGE_OF_ROLE = {
     "Agent": "agent",
     "Code Analyst": "code",
@@ -480,7 +480,6 @@ def build_case(
             "findings_valid": attempt.get("findings_valid", 0),
             "rules_fired": attempt["rules_fired"],
             "rounds": rounds_for(arm, n),
-            "branch": "rules" if arm in AI_ARMS else None,
             "stages": stages,
         }
     return {

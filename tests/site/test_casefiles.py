@@ -406,9 +406,12 @@ def test_parsers_read_request_findings_and_what_passed():
         )
 
 
-def test_rounds_add_a_followup_round_and_end_with_the_final_check():
+def test_rounds_end_with_final_check_and_hard_rules_side_by_side():
+    end = [["evidence", "rules"], "verdict"]  # both run after the AI answers
     assert casefiles.rounds_for("guarddog", 1) == [["package", "guarddog"]]
-    assert casefiles.rounds_for("rules_only", 1)[-1][-1] == "rules"
+    assert casefiles.rounds_for("rules_only", 1) == [
+        ["package", "sandbox", "report", "rules"]
+    ]
     one = casefiles.rounds_for("specialists", 1)
     assert one == [
         [
@@ -418,8 +421,7 @@ def test_rounds_add_a_followup_round_and_end_with_the_final_check():
             ["code", "trace"],
             "check",
             "investigator",
-            "evidence",
-            "verdict",
+            *end,
         ]
     ]
     two = casefiles.rounds_for("followups", 2)
@@ -430,15 +432,10 @@ def test_rounds_add_a_followup_round_and_end_with_the_final_check():
         "trace@2",
         "check@2",
         "investigator@2",
-        "evidence",
-        "verdict",
+        *end,
     ]
-    assert casefiles.rounds_for("pipeline", 1)[0][-4:] == [
-        "log",
-        "investigator",
-        "evidence",
-        "verdict",
-    ]
+    assert casefiles.rounds_for("pipeline", 1)[0][-4:] == ["log", "investigator", *end]
+    assert casefiles.rounds_for("single_agent", 1)[0][-3:] == ["agent", *end]
 
 
 def test_runs_left_reads_the_investigator_prompt():

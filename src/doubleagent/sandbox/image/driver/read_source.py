@@ -187,5 +187,13 @@ if __name__ == "__main__":
     try:
         print(json.dumps({"ok": handle(json.load(sys.stdin))}))
     except _REQUEST_ERRORS as exc:
-        print(json.dumps({"error": str(exc)}))
+        # OSError and RuntimeError text can quote the unpacked path (DataDog's dated
+        # folder); agents read this, so only the reason goes back.
+        if isinstance(exc, OSError):
+            message = exc.strerror or type(exc).__name__
+        elif isinstance(exc, RuntimeError):
+            message = type(exc).__name__
+        else:
+            message = str(exc)
+        print(json.dumps({"error": message}))
         raise SystemExit(2)

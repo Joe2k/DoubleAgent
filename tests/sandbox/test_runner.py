@@ -468,6 +468,28 @@ def test_benign_phases(tmp_path, monkeypatch, podman_ready, name, ecosystem, mar
         assert json.loads((raw.dir / "mcp_tools.json").read_text())[0]["name"] == "echo"
 
 
+@pytest.mark.podman
+def test_an_artifact_that_fails_to_unpack_shows_none_of_its_paths(
+    tmp_path, monkeypatch, podman_ready
+):
+    """The traced phases must not unpack again, and the error must not quote a member:
+    agents read both, and DataDog's dated folders give the label away."""
+    fixture = sample(tmp_path, monkeypatch, "pypi-wrapped", "pypi")
+    artifact = tmp_path / fixture.artifact
+    with zipfile.ZipFile(artifact, "w") as dest:
+        dest.writestr("2024-05-22-fixture-v1/fixture-1/setup.py", "")
+        dest.writestr("2024-05-22-fixture-v1/fixture-1", "a file where a folder is")
+    fixture = fixture.model_copy(
+        update={"sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
+    )
+    raw = runner.run_in_sandbox(fixture)
+    stderr = (raw.dir / "stderr.log").read_bytes()
+    assert b"could not unpack" in stderr
+    seen = stderr + b"".join(t.read_bytes() for t in raw.dir.glob("trace.*"))
+    for tell in (b"2024-05-22", b"fixture-v1", b"/work/unpack/"):
+        assert tell not in seen, tell
+
+
 def canaries_at_sink(raw) -> set[str]:
     found = set()
     for line in (raw.dir / "sink/conn.log").read_text().splitlines():

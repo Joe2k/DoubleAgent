@@ -1,5 +1,6 @@
 """Unpack inside the isolated container. Never import or run package code here."""
 
+import os
 import re
 import shutil
 import stat
@@ -17,12 +18,20 @@ PACKAGE_MARKERS = {
     "SKILL.md",
 }
 MAX_ENTRIES = 8000
+# The root's name in the container (/work/sample). It gets it before its links are
+# checked, so `..` and the root's own name mean the same before and after the move.
+ROOT_NAME = "sample"
+
+
+class UnpackError(ValueError):
+    """Why an artifact could not be unpacked, in our own fixed words: agents read
+    errors, and a member's path (DataDog's dated folders) would give the label away."""
 
 
 def _member(root: Path, name: str) -> Path:
     rel = PurePosixPath(name)
     if rel.is_absolute() or ".." in rel.parts or any(ord(c) < 32 for c in name):
-        raise ValueError("unsafe archive member path")
+        raise UnpackError("unsafe archive member path")
     return root / rel
 
 
@@ -35,7 +44,7 @@ def _unpack(archive: Path, root: Path, password: str | None) -> None:
         count += 1
         size += member_size
         if size > MAX_BYTES or count > MAX_ENTRIES:
-            raise ValueError("archive exceeds reader limits")
+            raise UnpackError("archive exceeds reader limits")
         return _member(root, name)
 
     def copy(source, path: Path, executable: bool) -> None:
@@ -98,26 +107,26 @@ def _wheel_name(root: Path) -> str | None:
     if not records:
         return None
     if len(records) != 1 or records[0].stat().st_size > 64 * 1024:
-        raise ValueError("invalid wheel metadata")
+        raise UnpackError("invalid wheel metadata")
     record = records[0]
     stem = record.parent.name.removesuffix(".dist-info")
     if not re.fullmatch(r"[\w.]+-[\w.!+]+", stem, re.ASCII):
-        raise ValueError("invalid wheel name")
+        raise UnpackError("invalid wheel name")
     tags = []
     build = ""
     for line in record.read_text().splitlines():
         if line.startswith("Tag: "):
             tag = line[5:].strip()
             if not re.fullmatch(r"[\w.]+-[\w.]+-[\w.]+", tag, re.ASCII):
-                raise ValueError("invalid wheel tag")
+                raise UnpackError("invalid wheel tag")
             tags.append(tag.split("-"))
         elif line.startswith("Build: "):
             value = line[7:].strip()
             if not re.fullmatch(r"[0-9][\w.]*", value, re.ASCII):
-                raise ValueError("invalid wheel build")
+                raise UnpackError("invalid wheel build")
             build = f"-{value}"
     if not tags:
-        raise ValueError("missing wheel tag")
+        raise UnpackError("missing wheel tag")
     tag_string = "-".join(".".join(sorted(set(parts))) for parts in zip(*tags))
     return f"{stem}{build}-{tag_string}.whl"
 
@@ -129,32 +138,46 @@ def _contents(folder: Path) -> list[Path]:
 
 def prepare(artifact: Path, dest: Path, password: str | None = None) -> Path:
     """Return an isolated package root. Keep an installable wheel in sibling wheels/."""
-    root = _find_root(artifact, dest, password)
-    # The root is moved alone, and a later link can redirect an earlier one
-    # (`a -> ../b/..`, then `b -> .`): drop links leading out of it, until none does.
-    while escaped := [
-        p for p in root.rglob("*") if p.is_symlink() and _escapes(p, root)
-    ]:
-        for link in escaped:
-            link.unlink()
+    try:
+        root = _find_root(artifact, dest, password)
+        # Never move a folder from elsewhere.
+        if not root.is_relative_to(dest.resolve()):
+            raise UnpackError("package root outside the archive")
+        root = root.rename(dest.resolve() / ROOT_NAME)
+        # The root is moved alone, and a later link can redirect an earlier one
+        # (`a -> ../b/..`, then `b -> .`): drop links leading out of it, until none does.
+        while escaped := [
+            p for p in root.rglob("*") if p.is_symlink() and _escapes(p, root)
+        ]:
+            for link in escaped:
+                link.unlink()
+    except UnpackError:
+        raise
+    except Exception as error:  # noqa: BLE001 -- any library error may quote a path
+        raise UnpackError(
+            f"could not unpack the package ({type(error).__name__})"
+        ) from None
     return root
 
 
 def _escapes(link: Path, root: Path) -> bool:
-    """Whether `link` leads out of `root`; a loop (Python 3.12 raises) counts."""
+    """Whether `link` leads out of `root`: an absolute target (it would not follow the
+    move), one that resolves outside, or a loop (Python 3.12 raises)."""
     try:
-        return not link.resolve().is_relative_to(root)
+        return os.path.isabs(os.readlink(link)) or not link.resolve().is_relative_to(
+            root
+        )
     except (OSError, RuntimeError):
         return True
 
 
 def _find_root(artifact: Path, dest: Path, password: str | None) -> Path:
     if artifact.stat().st_size > MAX_BYTES:
-        raise ValueError("artifact exceeds reader limits")
+        raise UnpackError("artifact exceeds reader limits")
     dest = dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     if any(dest.iterdir()):
-        raise ValueError("archive destination must be empty")
+        raise UnpackError("archive destination must be empty")
     packed = artifact
     for depth in range(3):
         root = dest / str(depth)
@@ -192,4 +215,4 @@ def _find_root(artifact: Path, dest: Path, password: str | None) -> Path:
         ):
             return root
         packed = nested
-    raise ValueError("too many nested archives")
+    raise UnpackError("too many nested archives")

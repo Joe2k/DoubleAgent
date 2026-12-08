@@ -424,8 +424,8 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                                 [
                                     # Unpack first, guarded but untraced: our unzip is
                                     # not sample behavior, and its paths would show how
-                                    # the artifact was packed. On failure the traced
-                                    # phase unpacks again and logs the error.
+                                    # the artifact was packed. On failure it leaves a
+                                    # note and the traced phase stops without unpacking.
                                     "/bin/sh",
                                     "-c",
                                     '/da/guard /da/driver/da-run prepare || true; exec "$@"',

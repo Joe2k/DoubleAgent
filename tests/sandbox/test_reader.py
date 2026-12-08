@@ -83,6 +83,20 @@ def test_driver_rejects_path_escape_and_bad_regex(tmp_path):
         assert regex.returncode == 2
 
 
+def test_reader_errors_never_show_the_unpacked_path(tmp_path):
+    """Agents read these errors, and the unpacked path holds DataDog's dated folder."""
+    root = tmp_path / "2024-05-22-demo-v0.2" / "demo-0.2"
+    root.mkdir(parents=True)
+    (root / "safe.py").write_text("hello\n")
+    (root / "loop").symlink_to("loop")
+    for path in ("missing.py", "loop"):
+        missing = invoke({"op": "read", "root": str(root), "path": path})
+        assert missing.returncode == 2
+        assert "2024" not in missing.stdout and "demo" not in missing.stdout, (
+            missing.stdout
+        )
+
+
 def test_source_response_budget_preserves_exact_matches(tmp_path):
     short = "needle exact"
     long = "needle " + "é" * 32_768

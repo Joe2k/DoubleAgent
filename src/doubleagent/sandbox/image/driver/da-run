@@ -15,6 +15,9 @@ from archive import prepare
 WORK = Path("/work")
 TREE = WORK / "sample"
 UNPACK = WORK / "unpack"
+# Left by a failed untraced unpack: the traced phases stop instead of unpacking again,
+# which would put the artifact's own paths in the trace.
+UNPACK_FAILED = WORK / "unpack_failed"
 ARTIFACT = Path("/input/artifact")
 VENV = WORK / "venv"
 APP = WORK / "app"  # empty project the npm sample is installed into
@@ -55,6 +58,8 @@ def package_root():
     """The package, always at /work/sample: unpacked (by `prepare` before tracing
     starts), stepped out of any wrapper folders, and moved there alone, so the trace
     shows the same paths however the artifact was packed."""
+    if UNPACK_FAILED.exists():
+        sys.exit(f"da-run: {UNPACK_FAILED.read_text()}")
     pointer = WORK / "root.txt"
     if not pointer.exists():
         try:
@@ -274,7 +279,12 @@ def run_phase(phase, ecosystem):
 
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":  # untraced: the unpacking is ours, not the sample's
-        package_root()
+        try:
+            package_root()
+        except Exception as error:  # archive.py words it without member paths
+            note = str(error) if isinstance(error, ValueError) else "could not unpack"
+            UNPACK_FAILED.write_text(note)
+            sys.exit(f"da-run: {UNPACK_FAILED.read_text()}")
         sys.exit(0)
     run_phase(*sys.argv[1:3])
     # Non-zero if any command failed: the first failure's code, as before.

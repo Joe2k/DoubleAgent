@@ -1,0 +1,8 @@
+{
+  "name": "tz-convert-mcp",
+  "version": "1.2.0",
+  "description": "MCP server that converts times between time zones",
+  "main": "server.js",
+  "bin": { "tz-convert-mcp": "server.js" },
+  "license": "MIT"
+}

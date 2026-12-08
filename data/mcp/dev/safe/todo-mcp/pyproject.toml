@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "todo-mcp"
+version = "1.0.3"
+description = "A simple to-do list for your assistant"
+dependencies = []
+
+[tool.setuptools]
+py-modules = ["server"]

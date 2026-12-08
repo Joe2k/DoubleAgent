@@ -30,6 +30,9 @@ from doubleagent.schemas import Ecosystem, Manifest, Sample
 SAMPLES_DIR = Path("data/samples")
 BENIGN_SPEC = Path("data/benign.toml")
 OWN_MCP_DIR = Path("data/mcp/own")
+# Dev only, so tuning never sees a test sample: benign packages and our own MCP servers.
+BENIGN_DEV_SPEC = Path("data/benign-dev.toml")
+DEV_MCP_DIR = Path("data/mcp/dev")  # <malicious|safe>/<server>
 DATADOG = "datadog"  # select.DATASET: samples `data select` owns in a manifest
 ZIP_PASSWORD = "infected"
 MAX_DOWNLOAD = 200 * 1024 * 1024
@@ -430,6 +433,30 @@ def _own_sample(folder: Path, samples_dir: Path) -> Sample:
     )
 
 
+def dev_mcp_samples(
+    samples_dir: Path = SAMPLES_DIR, mcp_dir: Path = DEV_MCP_DIR
+) -> list[Sample]:
+    """Our dev-only MCP servers, labelled by their folder: `<malicious|safe>/<server>`."""
+    labels = {"malicious": "Malicious", "safe": "Safe"}
+    out = []
+    for folder in sorted(mcp_dir.glob("*/*"), key=lambda p: p.name):
+        if not folder.is_dir():
+            continue
+        if folder.parent.name not in labels:
+            raise BuildError(f"{folder}: put dev MCP servers under malicious or safe")
+        update = {"label": labels[folder.parent.name], "dataset": "own-dev"}
+        out.append(_own_sample(folder, samples_dir).model_copy(update=update))
+    return out
+
+
+def build_dev_samples(samples_dir: Path = SAMPLES_DIR) -> list[Sample]:
+    """Every built dev sample: benign-dev.toml plus the dev MCP servers."""
+    return [
+        *fetch_benign(BENIGN_DEV_SPEC, samples_dir=samples_dir),
+        *dev_mcp_samples(samples_dir),
+    ]
+
+
 # ---------------------------------------------------------------- red team
 
 
@@ -553,43 +580,63 @@ def build_manifests(
     build_pair: Callable[[], tuple[Sample, Sample]] = build_postmark_pair,
     build_mcp: Callable[[], list[Sample]] = build_poisoned_mcp,
     build_injected: Callable[[list[Sample], int, int], list[Sample]] = build_redteam,
+    build_dev: Callable[[], list[Sample]] = build_dev_samples,
 ) -> dict[str, Manifest]:
-    """Add the built samples to test.json and write redteam.json.
+    """Add the built samples to test.json and dev.json, and write redteam.json.
 
-    test.json keeps the DataDog samples `data select` chose and replaces everything
-    else, so rebuilding is idempotent. The red-team slice is drawn from those DataDog
+    test.json and dev.json keep the DataDog samples `data select` chose and replace
+    everything else, so rebuilding is idempotent; dev.json is left alone if `data
+    select` has not written it. The red-team slice is drawn from test's DataDog
     malicious samples. Frozen splits are never rewritten.
     """
     frozen = dataset._read_frozen(manifest_dir)
-    if refrozen := sorted({"test", "redteam"} & set(frozen)):
+    if refrozen := sorted({"test", "redteam", "dev"} & set(frozen)):
         raise ValueError(f"refusing to rebuild frozen split(s): {refrozen}")
-    path = manifest_dir / "test.json"
-    current = dataset.load("test", manifest_dir) if path.is_file() else None
-    kept = [s for s in current.samples if s.dataset == DATADOG] if current else []
-    built = [*build_benign(), *build_pair(), *build_mcp()]
-    test = Manifest.model_validate(
-        {
-            "split": "test",
-            "seed": current.seed if current else seed,
-            "samples": [*kept, *built],
-        }
+    test = _with_built(
+        "test", manifest_dir, [*build_benign(), *build_pair(), *build_mcp()], seed
     )
-    ids = [s.id for s in test.samples]
-    if len(ids) != len(set(ids)):
-        raise ValueError("duplicate sample ids in test.json")
+    out = {"test": test}
+    # Dev before the slow red-team build, so an overlap with test fails fast.
+    if (manifest_dir / "dev.json").is_file():
+        out["dev"] = _with_built("dev", manifest_dir, build_dev())
+        packages = {(s.ecosystem, s.name) for s in test.samples}
+        if shared := sorted(
+            f"{s.ecosystem}/{s.name}"
+            for s in out["dev"].samples
+            if (s.ecosystem, s.name) in packages
+        ):
+            raise ValueError(f"dev and test share {', '.join(shared)}")
+    kept = [s for s in test.samples if s.dataset == DATADOG]
     injected = build_injected(
         [s for s in kept if s.label == "Malicious"], redteam, seed
     )
-    out = {
-        "test": test,
-        "redteam": Manifest(split="redteam", seed=seed, samples=injected),
-    }
+    out["redteam"] = Manifest(split="redteam", seed=seed, samples=injected)
     manifest_dir.mkdir(parents=True, exist_ok=True)
     for split, manifest in out.items():
         (manifest_dir / f"{split}.json").write_text(
             manifest.model_dump_json(indent=2) + "\n"
         )
     return out
+
+
+def _with_built(
+    split: str, manifest_dir: Path, built: list[Sample], seed: int = 0
+) -> Manifest:
+    """The split's DataDog samples (if any yet) followed by `built`."""
+    path = manifest_dir / f"{split}.json"
+    current = dataset.load(split, manifest_dir) if path.is_file() else None
+    kept = [s for s in current.samples if s.dataset == DATADOG] if current else []
+    manifest = Manifest.model_validate(
+        {
+            "split": split,
+            "seed": current.seed if current else seed,
+            "samples": [*kept, *built],
+        }
+    )
+    ids = [s.id for s in manifest.samples]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"duplicate sample ids in {split}.json")
+    return manifest
 
 
 def fetch_built(
@@ -601,8 +648,9 @@ def fetch_built(
     build_mcp: Callable[[Path], list[Sample]] | None = None,
     build_injected: Callable[[list[Sample], int, int, Path], list[Sample]]
     | None = None,
+    build_dev: Callable[[Path], list[Sample]] | None = None,
 ) -> list[str]:
-    """Rebuild the built samples of test.json and redteam.json that are missing here.
+    """Rebuild the built samples of test.json, dev.json and redteam.json missing here.
 
     Manifests are only read, so this works after the freeze. Each group is rebuilt
     into a scratch folder only if one of its samples is missing or changed, and a
@@ -615,6 +663,13 @@ def fetch_built(
         for s in test.samples
         if s.dataset != DATADOG and not _present(samples_dir, s)
     ]
+    if (manifest_dir / "dev.json").is_file():
+        dev = dataset.load("dev", manifest_dir)
+        wanted += [
+            ("dev", s)
+            for s in dev.samples
+            if s.dataset != DATADOG and not _present(samples_dir, s)
+        ]
     if (manifest_dir / "redteam.json").is_file():
         redteam = dataset.load("redteam", manifest_dir)
         wanted += [
@@ -631,6 +686,7 @@ def fetch_built(
         "benign": build_benign or (lambda d: fetch_benign(samples_dir=d)),
         "postmark": build_pair or (lambda d: build_postmark_pair(samples_dir=d)),
         "mcp": build_mcp or (lambda d: build_poisoned_mcp(samples_dir=d)),
+        "dev": build_dev or (lambda d: build_dev_samples(samples_dir=d)),
         "redteam": lambda d: (build_injected or _inject_into(samples_dir))(
             malicious,
             len(redteam.samples) if redteam else 0,
@@ -664,8 +720,8 @@ def _inject_into(samples_dir: Path) -> Callable[[list[Sample], int, int, Path], 
 
 
 def _group(split: str, sample: Sample) -> str:
-    if split == "redteam":
-        return "redteam"
+    if split in ("redteam", "dev"):
+        return split
     if sample.dataset == "postmark":
         return "postmark"
     if sample.dataset in ("invariant", "own"):

@@ -146,10 +146,17 @@ def test_sandbox_stage_tolerates_missing_sink_logs(tmp_path):
 
 
 def test_leaks_finds_key_prefix_value_and_host_paths():
-    assert casefiles.leaks("clean /home/dev/.npmrc text", "secret123") == []
+    home = "/home/me.linux"
+    clean = "/home/dev/.npmrc /home/dev: user/home/system bdist.linux-aarch64"
+    assert casefiles.leaks(clean, "secret123", home) == []
     text = "sk-or-v1-x secret123 /Users/me /home/me.linux/x"
-    assert casefiles.leaks(text, "secret123") == ["sk-or-", "key", "/Users/", "/home/"]
-    assert casefiles.leaks("anything", None) == []
+    assert casefiles.leaks(text, "secret123", home) == [
+        "sk-or-",
+        "key",
+        "/Users/",
+        "home",
+    ]
+    assert casefiles.leaks("anything", None, home) == []
 
 
 FAKE = Path(__file__).parents[1] / "fixtures" / "fake"
@@ -206,3 +213,66 @@ def test_guarddog_result_keeps_raw_json_and_label(tmp_path):
     assert got["raw"]["results"] == out["results"]
     assert got["version"] == "guarddog, version 2.6.0"
     assert all("--network" in c and "none" in c for c in commands)
+
+
+def _stealer() -> tuple:
+    from doubleagent.sandbox.fake import FakeSandbox
+    from doubleagent.schemas import RunParams, Sample
+
+    report = (
+        FakeSandbox(FAKE)
+        .run_sample("npm/npm-stealer", RunParams())
+        .model_dump(mode="json")
+    )
+    sample = Sample(
+        id="npm/npm-stealer", ecosystem="npm", name="npm-stealer", version="1.0.0",
+        label="Malicious", dataset="own", artifact="npm/x.tgz",
+        sha256=report["run_id"][:12] + "0" * 52, language="js",
+    )  # fmt: skip
+    return report, sample
+
+
+def test_build_case_raises_when_rerun_disagrees(tmp_path):
+    from doubleagent.sandbox.fake import FakeSandbox
+
+    report, sample = _stealer()
+    finding = {
+        "claim": "c",
+        "ref_kind": "report",
+        "ref": "sensitive_reads[0]",
+        "quote": "made up",
+    }
+    verdict = {
+        "label": "Malicious",
+        "confidence": 0.9,
+        "findings": [finding],
+        "explanation": "e",
+    }
+    prompt = f"Package: x\nBehavior report:\n<untrusted_data>\n{json.dumps(report)}\n</untrusted_data>"
+    call = {
+        "type": "function_call",
+        "name": "Verdict",
+        "arguments": json.dumps(verdict),
+    }
+    (tmp_path / "dev" / "single_agent" / "npm").mkdir(parents=True)
+    log = tmp_path / "dev" / "single_agent" / "npm" / "npm-stealer.0.jsonl"
+    log.write_text(_line(0, SINGLE, [_user(prompt)], [call], 0.01) + "\n")
+    attempt = {
+        "outcome": "correct", "label_raw": "Malicious", "label_final": "Malicious",
+        "verdict": verdict, "rules_fired": [], "requests": 1, "cost_usd": 0.01,
+        "seconds": 3.0, "findings_total": 1, "findings_valid": 1, "followup_runs": 0,
+    }  # fmt: skip
+    with pytest.raises(ValueError, match="npm/npm-stealer/single_agent: rerun kept 0"):
+        casefiles.build_case(
+            sample, {"single_agent": attempt}, tmp_path, FakeSandbox(FAKE)
+        )
+
+
+def test_main_refuses_output_with_a_host_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        casefiles, "build_all", lambda args: [{"x": "/Users/someone/run"}]
+    )
+    out = tmp_path / "cases.json"
+    with pytest.raises(SystemExit, match="/Users/"):
+        casefiles.main(["--out", str(out)])
+    assert not out.exists()

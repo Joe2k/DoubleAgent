@@ -16,6 +16,8 @@ svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width:
   stroke-linecap: round; stroke-linejoin: round; flex: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--manila); outline-offset: 3px; border-radius: 8px; }
+.sheet :focus-visible, .table :focus-visible { outline-color: var(--red-ink); }
+.pane pre:focus-visible { outline-offset: -3px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .wrap { max-width: 1200px; margin: 0 auto; padding: 8px 20px 72px; }
 .eyebrow { font: 600 12px 'JetBrains Mono', monospace; letter-spacing: .14em; color: var(--dim); text-transform: uppercase; }
@@ -44,7 +46,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .case .res b { width: 100%; height: 4px; border-radius: 2px; background: var(--ok); }
 .case .res b.x { background: var(--red); }
 .case[aria-pressed="true"] { background: linear-gradient(180deg, var(--manila), #cdb37a); color: var(--ink); border-color: transparent; box-shadow: 0 18px 40px rgba(0, 0, 0, .45); }
-.case[aria-pressed="true"] .eco { color: #6a5832; }
+.case[aria-pressed="true"] .eco { color: #4f4122; }
 
 /* hero */
 .hero { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 22px; }
@@ -92,7 +94,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .rc { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; padding: 11px 14px; border-radius: 12px; border: 1.5px dashed #c4b48d; background: var(--paper2); font-size: 14px; }
 .rc code { font: 12px 'JetBrains Mono', monospace; background: #efe4c8; padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
 .rc .ref { font: 12px 'JetBrains Mono', monospace; color: var(--ink2); overflow-wrap: anywhere; }
-.mark { display: flex; align-items: center; gap: 5px; font: 600 11px 'JetBrains Mono', monospace; color: var(--ok); }
+.mark { display: flex; align-items: center; gap: 5px; font: 600 11px 'JetBrains Mono', monospace; color: #24733a; }
 .mark.x { color: var(--red-ink); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .chip { display: flex; align-items: center; gap: 6px; font: 500 12px 'JetBrains Mono', monospace; padding: 6px 10px; border-radius: 999px; background: #ece1c4; color: var(--ink2); }
@@ -114,20 +116,21 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .table { background: var(--paper); color: var(--ink); border-radius: 18px; overflow-x: auto; box-shadow: 0 40px 80px rgba(0, 0, 0, .5); }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #e2d6b8; white-space: nowrap; }
-thead th { position: sticky; top: 0; background: #ece1c4; font: 600 11px 'JetBrains Mono', monospace; letter-spacing: .08em; color: var(--ink2); text-transform: uppercase; }
+thead th { background: #ece1c4; font: 600 11px 'JetBrains Mono', monospace; letter-spacing: .08em; color: var(--ink2); text-transform: uppercase; }
+thead th:first-child { position: sticky; left: 0; z-index: 2; }
 tbody tr:hover { background: #fbf6e9; }
 td.name { font: 400 15px 'Special Elite', monospace; position: sticky; left: 0; z-index: 1; background: var(--paper); white-space: normal; overflow-wrap: anywhere; min-width: 150px; max-width: 240px; }
 tbody tr:hover td.name { background: #fbf6e9; }
 td.name small { display: block; font: 12px 'JetBrains Mono', monospace; color: var(--ink2); }
 .tag { font: 600 11px 'JetBrains Mono', monospace; padding: 3px 8px; border-radius: 999px; background: #e7dbbd; color: var(--ink2); }
 .truth { font: 400 13px 'Saira Stencil One', sans-serif; letter-spacing: .04em; color: var(--red-ink); }
-.truth.safe { color: var(--safe); }
+.truth.safe { color: #3a5f9e; }
 .marks { display: flex; gap: 3px; }
 .m { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: #fff; background: var(--ok); }
 .m svg { width: 13px; height: 13px; stroke-width: 3; }
 .m.x { background: var(--red-ink); }
 .m.e { background: var(--warn); }
-.m.n { background: #d9cdb0; }
+.m.n { background: #8a7d60; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 12px; font-size: 13px; color: var(--dim); }
 .legend span { display: flex; align-items: center; gap: 6px; }
 .empty { padding: 28px; text-align: center; color: var(--ink2); }

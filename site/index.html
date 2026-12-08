@@ -132,13 +132,14 @@ function panes(C, A, stage) {
       return {
         in: [head("phases"), json(s.phases) + "\n\n", head("canaries planted"), s.canaries.join("\n")],
         out: [head("sink dns.log"), lines(s.dns), head("sink conn.log"), lines(s.conn), head("stdout (tail)"), lines(s.stdout),
-          head("stderr (tail)"), lines(s.stderr), head("trace (lines the findings cite)"), lines(s.trace)],
+          head("stderr (tail)"), lines(s.stderr), head("trace (lines the findings cite in this run)"), lines(s.trace)],
         inSrc: "run " + C.stages.report.run_id, outSrc: "sandbox run",
       };
     }
     case "report":
       return { in: none, out: [json(S.report)], inSrc: "", outSrc: "BehaviorReport" };
     case "evidence":
+      if (!st) return { in: [["(no verdict)", "c"]], out: none, inSrc: "", outSrc: "" };
       return {
         in: [json(st.findings)],
         out: st.findings.flatMap((f, i) => [[st.kept[i] ? "VERIFIED " : "DROPPED  ", st.kept[i] ? "s" : "h"], f.ref + "\n"]),
@@ -152,7 +153,7 @@ function panes(C, A, stage) {
         out: [head(st.version), json(st.raw)], inSrc: "package", outSrc: "rerun",
       };
     case "verdict":
-      return { in: none, out: [json(st)], inSrc: "", outSrc: "attempt" };
+      return { in: none, out: st ? [json(st)] : [["(no verdict)", "c"]], inSrc: "", outSrc: "attempt" };
     default: { // an agent
       if (!st || !st.input) return { in: [["(no calls)", "c"]], out: none, inSrc: "", outSrc: "" };
       const msg = st.input.messages.map(textOf).join("\n");
@@ -175,11 +176,11 @@ function render() {
   if (!chain.includes(state.stage)) state.stage = chain.find((s) => NODES[s][3]) || chain.at(-1);
 
   $("cases").replaceChildren(...CASES.map((x, i) => {
-    const b = el("button", { class: "case", "aria-pressed": String(i === state.c) },
+    const b = el("button", { class: "case", "aria-pressed": String(i === state.c), "data-key": "case-" + i },
       el("span", { class: "eco", text: `CASE ${String(i + 1).padStart(3, "0")} · ${x.eco.toUpperCase()}` }),
       el("span", { class: "nm", text: x.name }),
-      el("span", { class: "res", "aria-label": `${ARMS.filter((a) => x.arms[a].correct).length} of 6 methods right` },
-        ...ARMS.map((a) => el("b", { class: x.arms[a].correct ? "" : "x" }))));
+      el("span", { class: "res", "aria-hidden": "true" }, ...ARMS.map((a) => el("b", { class: x.arms[a].correct ? "" : "x" }))),
+      el("span", { class: "sr", text: `, ${ARMS.filter((a) => x.arms[a].correct).length} of 6 methods right` }));
     b.onclick = () => go({ c: i });
     return b;
   }));
@@ -192,7 +193,7 @@ function render() {
 
   $("tabs").replaceChildren(...ARMS.map((a) => {
     const on = a === state.arm, ok = C.arms[a].correct;
-    const t = el("button", { class: "tab", role: "tab", "aria-selected": String(on), tabindex: on ? "0" : "-1", id: "tab-" + a },
+    const t = el("button", { class: "tab", role: "tab", "aria-selected": String(on), tabindex: on ? "0" : "-1", id: "tab-" + a, "data-key": "tab-" + a },
       el("span", { class: "dot" + (ok ? "" : " x"), "aria-hidden": "true" }), a, el("span", { class: "sr", text: ok ? " (right)" : " (wrong)" }));
     t.onclick = () => go({ arm: a });
     return t;
@@ -202,7 +203,7 @@ function render() {
   let n = 0;
   const node = (s) => {
     const [ic, tag, label, ai] = NODES[s];
-    const b = el("button", { class: "node" + (ai ? " ai" : ""), "aria-pressed": String(s === state.stage), style: `animation-delay:${n++ * 50}ms` },
+    const b = el("button", { class: "node" + (ai ? " ai" : ""), "aria-pressed": String(s === state.stage), "data-key": "node-" + s, style: `animation-delay:${n++ * 50}ms` },
       el("span", { class: "ic" }, icon(ic)), el("span", {}, el("small", { text: tag }), el("span", { text: label })));
     b.onclick = () => go({ stage: s });
     return b;
@@ -227,9 +228,10 @@ function render() {
 }
 
 function go(change) {
+  const key = document.activeElement?.dataset?.key;
   Object.assign(state, change);
-  if (change.c !== undefined || change.arm !== undefined) state.stage = change.stage ?? null;
-  render();
+  render(); // keeps the stage when the new chain has it
+  if (key) document.querySelector(`[data-key="${key}"]`)?.focus();
   history.replaceState(null, "", `#${state.c + 1}/${state.arm}/${state.stage}`);
 }
 function fromHash() {
@@ -241,9 +243,11 @@ function fromHash() {
 }
 // Arrow keys move between tabs (WAI-ARIA tabs pattern).
 $("tabs").addEventListener("keydown", (e) => {
-  const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-  if (!d) return;
-  const i = (ARMS.indexOf(state.arm) + d + ARMS.length) % ARMS.length;
+  const at = ARMS.indexOf(state.arm), n = ARMS.length;
+  const to = { ArrowRight: (at + 1) % n, ArrowLeft: (at - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  const i = to;
   go({ arm: ARMS[i] });
   $("tab-" + ARMS[i]).focus();
 });

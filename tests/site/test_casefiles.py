@@ -330,3 +330,12 @@ def test_results_refuses_unknown_sample(tmp_path):
     _attempt(runs, other, "single_agent", 0, "correct")
     with pytest.raises(ValueError, match="npm/other"):
         casefiles.results("test", runs, _manifest(tmp_path / "m", sample))
+
+
+def test_stage_io_refuses_calls_that_restart_the_conversation():
+    first = casefiles.Call(
+        "Trace Analyst", "t", [_user("p"), {"type": "message"}], [], 0.1
+    )
+    fresh = casefiles.Call("Trace Analyst", "t", [_user("follow-up run")], [], 0.1)
+    with pytest.raises(ValueError, match="Trace Analyst"):
+        casefiles.stage_io([first, fresh])

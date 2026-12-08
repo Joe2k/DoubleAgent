@@ -6,6 +6,7 @@ evidence check and GuardDog (no model calls). Run in the VM:
 """
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -83,6 +84,11 @@ def stage_io(calls: list[Call]) -> dict:
     """One role's stage: its last call carries the whole conversation so far."""
     if not calls:
         return {"input": None, "output": [], "calls": 0, "cost": 0}
+    for before, after in itertools.pairwise(calls):
+        if after.input[: len(before.input)] != before.input:
+            raise ValueError(
+                f"{after.role}: a call starts a new conversation (follow-up run?)"
+            )
     last = calls[-1]
     return {
         "input": {"instructions": last.instructions, "messages": last.input[:1]},

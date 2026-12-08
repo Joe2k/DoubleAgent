@@ -641,3 +641,126 @@ can be compared.
   can't switch boxes. Kept: one git/URL dependency still drops the whole list, because
   npm's offline install would then fail on it before any install hook runs, while
   without `/deps` the hooks run directly.
+
+## 2026-12-08 — Real DataDog samples run
+
+- The first dev run showed no DataDog sample ever ran: their zips wrap the package in
+  `tmp/tmpXXXX/<name>/` or `<date>-<name>-v<version>/` with a `package_info-*.json` beside
+  it, and `archive.prepare` only stepped through one single-folder level. PyPI installs
+  found no `setup.py`; npm's metadata read found no `package.json`. It now steps down
+  until a folder holds a package marker (package.json, setup.py, pyproject.toml,
+  setup.cfg, PKG-INFO, SKILL.md), only past folders whose other files are package_info.
+- Skill scripts died on `ModuleNotFoundError` (requests, keyring, defusedxml, including a
+  benign Anthropic skill) because skills declare no dependencies; the image now ships
+  those three.
+- Second dev run, with DataDog samples now running: required npm peer dependencies
+  (e.g. `@mastra/core` for `@mastra/*` plugins) are now declared, so ESM imports
+  resolve; old sdists' deps come from `*.egg-info/requires.txt` and `PKG-INFO`; pip
+  installs `--no-deps` when nothing could be staged (a removed dependency no longer
+  stops the package itself from installing).
+- Every npm/PyPI report said `truncated`: npm and pip read 50-120 env vars of their own
+  and the report kept the first 30. Secret-looking names now go first and only
+  dropping one of those marks a cut.
+- A fallback run is cached again unless the failure may not repeat (network codes,
+  timeouts, 429/5xx); a removed dependency or an oversized package fails the same way
+  each time, and leaving those uncached reran them and lost their reports.
+
+- Third dev run: "line 571" in a pip traceback passed for an HTTP 5xx, so those runs stayed
+  uncached; statuses now count only next to HTTP words (`E503`, `HTTP 503`, `503 Bad
+  Gateway`). Secret env names are matched case-sensitively (npm's own lower-case
+  `npm_config_*` filled the 30 slots), and strace cutting one long argument (pip's setup
+  shim) no longer marks a report truncated; only dropped arguments do.
+- The paid arms quoted the DataDog layout: our unzip ran under strace, so traces showed
+  `package_info-*.json` and every path carried `/work/sample/0/tmp/tmpXXXX/<name>/package`,
+  while benign tarballs gave `/work/sample/0/package`, a label tell. Unpacking now runs
+  guarded but before strace starts (`da-run prepare`), and the package always sits at
+  `/work/sample`. `search_trace` also hides the env hooks' own writes to `/out/env.log`,
+  which 9 verdicts had cited as package behavior.
+
+## 2026-12-07 — Multi-agent arms: model and analyst fixes
+
+- gpt-oss-20b analysts were the bottleneck. OpenRouter routed them to Groq, whose tool
+  call parsing failed (27 of 38 errors), so Groq is now ignored. Even off Groq, gpt-oss
+  often answered without the Findings tool when Strands forced it (2 of 3 in a probe),
+  and its findings quoted line ranges that the evidence check dropped, so the
+  Investigator judged empty lists as Safe.
+- Evidence check: a source quote may span a few lines from the cited line (indentation
+  not compared); range refs (`index.js:13-14`) are cut to their first line in the
+  specialists graph. The `ref` contract in `schemas.py` is unchanged.
+- Analysts run their tools in at most 6 model calls, then must answer (hard limit 9).
+  Followups starts a follow-up run only if a whole round still fits in the 30 requests.
+  The follow-up Investigator returns `InvestigatorChoice`, an `InvestigatorDecision` with
+  both choices required: with them optional, models sent only `reason` and retried until
+  the request limit.
+- Four malicious dev samples looked clean to every arm because the payload sits in a
+  dependency the offline box can't run: the Mastra scope takeover's `easy-day-js` resolves
+  to its clean decoy 1.11.21, and discord-mfa-solver's `node-net-pool` is gone from the
+  registry. The code analyst now checks declared dependencies for look-alike, unrelated or
+  unused ones, and the Investigators weigh them as evidence. picasso-image's payload was
+  most likely in `@toptal/picasso-utils` 100.0.1, which this doesn't catch. The
+  single_agent prompt doesn't have the dependency hint.
+- Models (dev, one repeat, 19 malicious and 6 benign): with deepseek-v4.1-flash-1017 for
+  both sizes, specialists caught 18, single_agent 15, followups 16 (2 request-limit errors,
+  before the Investigator fix), all with no false positives. gpt-oss analysts with the same
+  fixes caught 5 to 7. After the Investigator fix, followups caught 18 with no errors
+  (max 24 requests per verdict). v4.1-1017 is pinned for both sizes; it is cheaper per input token
+  than v4-flash-0731, and attempts are mostly input.
+
+## 2026-12-07 — Deep review fixes before the combined dev run
+
+Two review rounds over the sandbox and agents branches, every finding fixed with a test.
+- Sandbox: the run cache key now covers the built image ids and the host code that
+  shapes a run (runner, podman, canaries), so stale runs rebuild themselves. Resolver
+  network errors, timeouts and metadata timeouts are no longer cached. The online
+  resolver gets no bait files or canary env. `/work` is 512 MiB with 256 inodes per MiB
+  (it was 256 MiB with 32768 inodes, too few for big node_modules trees); larger would
+  run into the container's 1 GiB memory limit.
+- Container: ES module packages load through `import()` when `require()` can't (top-level
+  await, `exports`-only); a package that fails to import still loads each dependency, so
+  a payload in one runs. Common Python build backends (hatchling, flit, poetry, pdm,
+  setuptools-scm) are in the image so source packages build offline. Archive fixes:
+  duplicate members, links over files, links redirected outside the package by a later
+  link, nested archives next to `__MACOSX` or package_info files. requires.txt marker
+  sections count as base dependencies.
+- Agents: analysts get one spare request for a failed structured output (hard limit 10).
+  When the followups Investigator has no runs left it must return a plain Verdict, so it
+  can never be refused and loop; a follow-up round reserves 13 requests, so in practice
+  followups gets at most one follow-up run in the 30-request limit. The pipeline
+  Investigator has the same 3-turn cap as in specialists. The evidence check accepts a
+  one-line quote anywhere in a range ref, and rejects the report's `sample_id` field.
+- Dev split (local only) grew to 40 samples, 21 malicious and 19 benign, adding 10 benign
+  packages and 5 MCP servers (dev had none): two official servers, one benign and two
+  malicious servers of our own whose payload runs only when a tool is called.
+
+## 2026-12-07 — Combined dev run and the followups output fix
+
+One run of all six arms on the 40-sample dev split, 3 repeats, deepseek-v4.1-flash for
+every agent. Counts are attempts: 63 malicious, 57 safe; "flipped" is samples whose
+label changed between repeats.
+
+| Arm | Malicious caught | Safe correct | Invalid/error | Flipped | Cost |
+|---|---|---|---|---|---|
+| rules_only | 6/63 | 57/57 | 0 | 0/40 | $0 |
+| guarddog | 51/63 | 15/57 | 0 | 0/40 | $0 |
+| single_agent | 56/63 | 57/57 | 0 | 1/40 | $0.70 |
+| pipeline | 41/63 | 55/57 | 4 | 4/40 | $1.02 |
+| specialists | 58/63 | 54/57 | 1 | 4/40 | $1.34 |
+| followups | 58/63 | 54/57 | 0 | 5/40 | $1.47 |
+
+- Every LLM arm caught all malicious MCP attempts and passed the safe ones (followups
+  missed one safe attempt). GuardDog passed 3 of 9 safe MCP attempts and 15 of 57 safe
+  attempts overall. Skills: followups 8/9, specialists 7/9, single_agent 5/9, pipeline
+  0/9. pipeline is the weakest LLM arm (13/24 on malicious npm). `@toptal/picasso-image`
+  was missed by every arm.
+- Dead end in the first pass: followups had 9 invalid attempts. Strands drops nullable
+  fields from a tool's required list, so the model was told only `reason` is required,
+  while validation demanded both `verdict` and `followup_run`. Fixed by accepting the
+  choice not taken. A rerun of the followups arm still had 7 invalid: about 15% of
+  Investigator answers carry only `reason`, repeated after a clear error message, even
+  when the model's own reasoning says it will add the verdict. Now a choice that never
+  validates is asked once more as a flat Verdict, which every arm returns reliably; a
+  failed choice starts no round, so it fits in the requests reserved for that round.
+  The 7 attempts were rerun with this and validated without needing the fallback.
+  The other arms ran unchanged code, so their rows stand.
+- Spend: $4.59 for the combined run, $1.47 for the followups rerun, about $0.10 for
+  the last 7 attempts.

@@ -17,7 +17,7 @@ svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width:
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--manila); outline-offset: 3px; border-radius: 8px; }
 .sheet :focus-visible, .table :focus-visible { outline-color: var(--red-ink); }
-.pane pre:focus-visible { outline-offset: -3px; }
+.pane pre:focus-visible { outline-offset: -3px; outline-color: var(--manila); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .wrap { max-width: 1200px; margin: 0 auto; padding: 8px 20px 72px; }
 .eyebrow { font: 600 12px 'JetBrains Mono', monospace; letter-spacing: .14em; color: var(--dim); text-transform: uppercase; }

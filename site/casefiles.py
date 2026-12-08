@@ -168,9 +168,31 @@ def leaks(text: str, key: str | None, home: str = str(Path.home())) -> list[str]
         ("sk-or-", "sk-or-" in text),
         ("key", bool(key) and key in text),
         ("/Users/", "/Users/" in text),
-        ("home", len(home) > 1 and home in text),
+        ("\\Users\\", "\\Users\\" in text),  # a Windows path, as JSON escapes it
+        ("home", len(home) > 1 and (home in text or json.dumps(home)[1:-1] in text)),
     ]
     return [name for name, hit in checks if hit]
+
+
+_URL = re.compile(r"(?i)\b(h)tt(ps?)://([^\s/\"'\\<>)]+)")
+# Bare hostnames: common web endings only, so index.js, lib.so, console.info stay.
+_HOST = re.compile(r"(?i)\b((?:[a-z0-9-]+\.)+)(com|net|org|io|xyz|ru|cn|biz|pw|tk)\b")
+
+
+def defang(s: str) -> str:
+    """Break live URLs and hostnames (hxxp://, [.]) so the site serves no clickable IoCs."""
+    s = _URL.sub(lambda m: f"{m[1]}xx{m[2]}://{m[3].replace('.', '[.]')}", s)
+    return _HOST.sub(lambda m: m[1].replace(".", "[.]") + m[2], s)
+
+
+def _defang_all(v: object) -> object:
+    if isinstance(v, str):
+        return defang(v)
+    if isinstance(v, list):
+        return [_defang_all(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _defang_all(x) for k, x in v.items()}
+    return v
 
 
 def check_each(findings: list[dict], sandbox: Sandbox, report: dict) -> list[bool]:
@@ -551,7 +573,7 @@ def results(split: str, runs_dir: Path, manifest_dir: Path) -> dict:
 
 
 def _write(data: dict, out: Path) -> None:
-    text = json.dumps(data, indent=1, ensure_ascii=False)
+    text = json.dumps(_defang_all(data), indent=1, ensure_ascii=False)
     if found := leaks(text, os.environ.get("OPENROUTER_API_KEY")):
         raise SystemExit(f"refusing to write {out}: found {', '.join(found)}")
     out.write_text(text + "\n")

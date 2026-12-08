@@ -161,6 +161,33 @@ def test_leaks_finds_key_prefix_value_and_host_paths():
     assert casefiles.leaks("anything", None, home) == []
 
 
+def test_leaks_finds_windows_home_paths_in_the_json_text():
+    home = "C:\\Users\\me"
+    text = json.dumps({"path": "C:\\Users\\me\\x"})
+    assert casefiles.leaks(text, None, home) == ["\\Users\\", "home"]
+
+
+def test_defang_breaks_urls_and_hostnames_but_not_file_names():
+    d = casefiles.defang
+    assert d("GET http://8hq.oastify.com/x") == "GET hxxp://8hq[.]oastify[.]com/x"
+    assert d("https://www.jsonkeeper.com/b/AA") == "hxxps://www[.]jsonkeeper[.]com/b/AA"
+    assert d("host: 'abc.oastify.com'") == "host: 'abc[.]oastify[.]com'"
+    assert d("git://github.com/a.git") == "git://github[.]com/a.git"
+    same = "index.js setup.py lib.so console.info package.json 10.89.0.2"
+    assert d(same) == same
+    assert d(d("http://a.b.com")) == d("http://a.b.com")
+
+
+def test_write_defangs_every_string_value(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    out = tmp_path / "x.json"
+    casefiles._write({"a": [{"q": "curl http://evil.com"}], "n": 3}, out)
+    assert json.loads(out.read_text()) == {
+        "a": [{"q": "curl hxxp://evil[.]com"}],
+        "n": 3,
+    }
+
+
 FAKE = Path(__file__).parents[1] / "fixtures" / "fake"
 
 

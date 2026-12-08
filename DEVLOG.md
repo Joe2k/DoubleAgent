@@ -834,7 +834,11 @@ Four review rounds over the whole PR; each finding fixed with a test.
   either disagrees with the saved attempt; on these four cases both matched. `results.json` comes from the test
   attempts alone. Both builds refuse to write anything holding the API key, `sk-or-` or a host path.
 - The leak scan cannot flag every `/home/`: the sandbox's fake home `/home/dev` is all over traces and reports. It
-  flags `/Users/` and the exporting user's own home instead.
+  flags `/Users/` and the exporting user's own home instead, plus Windows `\Users\` paths as JSON
+  escapes them.
+- Both files are defanged before writing (`hxxp://`, `host[.]com`): the traces hold live exfil endpoints
+  (`*.oastify.com`, `jsonkeeper.com`), and a Pages site serving them could get flagged by Safe Browsing. Bare
+  hostnames are matched on common web endings only, so `index.js` or `console.info` stay readable.
 - A fifth case, chai-smart-assert from the test split, shows a follow-up run: none of the four dev cases' follow-up
   attempts asked for one. The followups arm is split into rounds at each follow-up request; round 2 has the run's
   settings, its report, a fresh Trace Analyst and the evidence check before the Investigator. That check is rerun

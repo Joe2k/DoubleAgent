@@ -89,6 +89,26 @@ def test_pipeline_investigator_never_sees_the_report():
     assert "<untrusted_data>" in investigator
 
 
+def test_pipeline_investigator_never_sees_the_sample_id_in_any_finding_field():
+    """The Log Reader's findings are not checked before the Investigator reads them, so
+    the id is scrubbed from the quote and ref too, not just the claim."""
+    leaky = {
+        "claim": "npm/npm-stealer reads credentials",
+        "ref_kind": "trace",
+        "ref": "npm/npm-stealer:12",
+        "quote": "open npm/npm-stealer/index.js",
+    }
+    model = RecordingModel(
+        [
+            {"name": "Findings", "input": {"findings": [leaky]}},
+            {"name": "Verdict", "input": VERDICT},
+        ]
+    )
+    run(model, Runtime())
+    assert "npm/npm-stealer" not in model.calls[1]
+    assert "<sample>:12" in model.calls[1]
+
+
 def test_pipeline_investigator_gets_quotes_cut_to_200_chars():
     long_quote = "A" * 300
     finding = {**FINDINGS["findings"][0], "quote": long_quote}

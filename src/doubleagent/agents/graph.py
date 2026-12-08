@@ -73,10 +73,15 @@ def analyst_findings(result: AgentResult | None) -> list[Finding]:
 
 
 def without_sample_id(findings: list[Finding], sample_id: str) -> list[Finding]:
-    """Claims with the sample id replaced: analysts get the id for their tools, and it
-    may name the label, so the Investigator never sees it."""
+    """Findings with the sample id replaced in every field: analysts get the id for
+    their tools, and it may name the label, so the Investigator never sees it."""
     return [
-        f.model_copy(update={"claim": f.claim.replace(sample_id, "<sample>")})
+        f.model_copy(
+            update={
+                field: getattr(f, field).replace(sample_id, "<sample>")
+                for field in ("claim", "ref", "quote")
+            }
+        )
         for f in findings
     ]
 

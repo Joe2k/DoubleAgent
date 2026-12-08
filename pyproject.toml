@@ -49,4 +49,4 @@ per-file-target-version = { "src/doubleagent/sandbox/image/**/*.py" = "py312" }
 known-first-party = ["doubleagent"]
 
 [tool.ty.environment]
-root = ["./src", "./tests"]
+root = ["./src", "./tests", "./site"]

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DoubleAgent · All samples</title>
+<meta name="description" content="Every test sample, safe and malicious, and which detection method got it right.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Saira+Stencil+One&family=Special+Elite&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="bang" viewBox="0 0 24 24"><path d="M12 5v9"/><path d="M12 19h.01"/></symbol>
+<symbol id="gh" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></symbol>
+</defs></svg>
+
+<div class="wrap">
+<header class="bar">
+  <a class="brand" href="./"><i>DA</i>DoubleAgent <small>· case files</small></a>
+  <nav aria-label="Pages">
+    <a href="./"><svg aria-hidden="true"><use href="#file"/></svg>Cases</a>
+    <a href="results.html" aria-current="page"><svg aria-hidden="true"><use href="#list"/></svg>All samples</a>
+    <a href="https://github.com/Joe2k/DoubleAgent"><svg aria-hidden="true"><use href="#gh"/></svg><span class="sr">GitHub</span></a>
+  </nav>
+</header>
+
+<main>
+<div class="hero">
+  <div><div class="eyebrow" id="sub">Test split</div><h1>All samples</h1><p>Every package we tested, and who got it right.</p></div>
+</div>
+
+<h2 class="eyebrow">Scoreboard</h2>
+<div class="summary" id="summary"></div>
+
+<div class="filters" role="search">
+  <label>Name<input id="q" type="search" placeholder="e.g. ppt" autocomplete="off"></label>
+  <label>Type<select id="eco"><option value="">All</option><option value="npm">npm</option><option value="pypi">PyPI</option><option value="mcp">MCP server</option><option value="skill">Skill</option></select></label>
+  <label>Truth<select id="truth"><option value="">All</option><option>Malicious</option><option>Safe</option></select></label>
+  <label>Not right by<select id="wrong"><option value="">Anyone or no one</option><option value="*">At least one method</option></select></label>
+  <span class="count" id="count" aria-live="polite"></span>
+</div>
+<div class="legend" aria-hidden="true">
+  <span><i class="m"><svg><use href="#check"/></svg></i>right</span>
+  <span><i class="m x"><svg><use href="#x"/></svg></i>wrong</span>
+  <span><i class="m e"><svg><use href="#bang"/></svg></i>error</span>
+  <span id="roundnote"></span>
+</div>
+<div class="table" tabindex="0" role="region" aria-label="Results table, scrolls sideways">
+  <table>
+    <thead><tr id="headrow"><th scope="col">Sample</th><th scope="col">Type</th><th scope="col">Truth</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+</main>
+</div>
+
+<script>
+"use strict";
+const ECO = { npm: "npm", pypi: "PyPI", mcp: "MCP server", skill: "Skill" };
+const WORD = { correct: "right", incorrect: "wrong", invalid: "error", timeout: "error", error: "error" };
+const $ = (id) => document.getElementById(id);
+let D;
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function icon(id) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  u.setAttribute("href", "#" + id);
+  s.append(u);
+  return s;
+}
+function mark(outcome, round) {
+  const kind = outcome === "correct" ? ["", "check"] : outcome === "incorrect" ? [" x", "x"] : outcome ? [" e", "bang"] : [" n", null];
+  const label = `round ${round + 1}: ${outcome ? WORD[outcome] : "not run"}`;
+  return el("span", { class: "m" + kind[0], title: label }, kind[1] ? icon(kind[1]) : null, el("span", { class: "sr", text: label }));
+}
+
+function summary() {
+  $("summary").replaceChildren(...D.arms.map((arm) => {
+    const tally = (truth, want) => {
+      let hit = 0, all = 0;
+      const perRound = Array(D.repeats).fill(0);
+      for (const s of D.samples) {
+        if (s.truth !== truth) continue;
+        s.arms[arm].forEach((o, r) => { if (o) { all++; if (o === want) { hit++; perRound[r]++; } } });
+      }
+      return { hit, all, perRound };
+    };
+    const caught = tally("Malicious", "correct"), alarms = tally("Safe", "incorrect");
+    const bar = (t, cls) => el("div", { class: "bar2" + cls, "aria-hidden": "true" }, el("b", { style: `width:${t.all ? (100 * t.hit) / t.all : 0}%` }));
+    const rounds = (t) => (D.repeats > 1 ? el("div", { class: "lbl", text: "by round: " + t.perRound.join(" · ") }) : null);
+    return el("div", { class: "arm" },
+      el("h3", { text: arm }),
+      el("div", { class: "num", text: `${caught.hit}/${caught.all}` }), el("div", { class: "lbl", text: "malware caught" }), bar(caught, ""), rounds(caught),
+      el("div", { class: "num", text: `${alarms.hit}/${alarms.all}` }), el("div", { class: "lbl", text: "false alarms on safe" }), bar(alarms, " fa"), rounds(alarms));
+  }));
+}
+
+function rows() {
+  const q = $("q").value.trim().toLowerCase(), eco = $("eco").value, truth = $("truth").value, wrong = $("wrong").value;
+  const bad = (s, arm) => s.arms[arm].some((o) => o && o !== "correct");
+  const shown = D.samples.filter((s) =>
+    (!q || s.name.toLowerCase().includes(q)) && (!eco || s.eco === eco) && (!truth || s.truth === truth) &&
+    (!wrong || (wrong === "*" ? D.arms.some((a) => bad(s, a)) : bad(s, wrong))));
+  $("rows").replaceChildren(...shown.map((s) => el("tr", {},
+    el("td", { class: "name" }, s.name, el("small", { text: s.version }),
+      el("span", { class: "mob" }, el("span", { class: "tag", text: ECO[s.eco] || s.eco }), el("span", { class: "truth" + (s.truth === "Safe" ? " safe" : ""), text: s.truth.toUpperCase() }))),
+    el("td", {}, el("span", { class: "tag", text: ECO[s.eco] || s.eco })),
+    el("td", {}, el("span", { class: "truth" + (s.truth === "Safe" ? " safe" : ""), text: s.truth.toUpperCase() })),
+    ...D.arms.map((a) => el("td", {}, el("span", { class: "marks" }, ...s.arms[a].map(mark)))))));
+  if (!shown.length) $("rows").append(el("tr", {}, el("td", { class: "empty", colspan: String(3 + D.arms.length), text: "No samples match." })));
+  $("count").textContent = `${shown.length} of ${D.samples.length} shown`;
+}
+
+fetch("results.json").then((r) => r.json()).then((d) => {
+  D = d;
+  const mal = d.samples.filter((s) => s.truth === "Malicious").length;
+  $("sub").textContent = `Test split · ${d.samples.length} samples (${mal} malicious, ${d.samples.length - mal} safe) · ${d.repeats} round${d.repeats > 1 ? "s" : ""}`;
+  $("roundnote").textContent = d.repeats > 1 ? `one mark per round (${d.repeats})` : "";
+  $("headrow").append(...d.arms.map((a) => el("th", { scope: "col", text: a })));
+  $("wrong").append(...d.arms.map((a) => el("option", { value: a, text: a })));
+  summary();
+  rows();
+  for (const id of ["q", "eco", "truth", "wrong"]) $(id).addEventListener("input", rows);
+}).catch(() => { $("sub").textContent = "Could not load results.json"; });
+</script>
+</body>
+</html>

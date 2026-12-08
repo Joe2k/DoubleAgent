@@ -121,16 +121,16 @@ def test_trace_excerpt_clips_at_trace_edges():
     assert len(casefiles.trace_excerpt(RAW, set(range(1, last)), cap=10)) == 10
 
 
-def test_trace_lines_for_reads_single_and_range_refs():
-    findings = [
-        {"ref_kind": "trace", "ref": "abc-def:12", "quote": "x"},
-        {"ref_kind": "trace", "ref": "abc-def:20-22", "quote": "x"},
-        {"ref_kind": "trace", "ref": "other-run:5", "quote": "x"},
-        {"ref_kind": "source", "ref": "index.js:3", "quote": "x"},
-        {"ref_kind": "trace", "ref": "abc-def:junk", "quote": "x"},
-        {"ref_kind": "trace", "ref": "abc-def:1-99999999", "quote": "x"},
-    ]
-    assert casefiles.trace_lines_for(findings, "abc-def") == {12, 20, 21, 22}
+def test_finding_context_shows_lines_near_the_cited_trace_line():
+    def f(kind: str, ref: str) -> dict:
+        return {"claim": "c", "ref_kind": kind, "ref": ref, "quote": "q"}
+
+    got = casefiles.finding_context(f("trace", f"{RAW.name}:10"), RAW.parent)
+    assert [int(line.split(":")[1]) for line in got] == [8, 9, 10, 11, 12]
+    assert casefiles.finding_context(f("source", "index.js:3"), RAW.parent) == []
+    assert casefiles.finding_context(f("report", "network[0]"), RAW.parent) == []
+    huge = f("trace", f"{RAW.name}:1-99999999")
+    assert casefiles.finding_context(huge, RAW.parent) == []
 
 
 def test_sandbox_stage_tolerates_missing_sink_logs(tmp_path):
@@ -140,11 +140,11 @@ def test_sandbox_stage_tolerates_missing_sink_logs(tmp_path):
     shutil.copytree(RAW, run)
     shutil.rmtree(run / "sink")
     (run / "stderr.log").unlink()
-    stage = casefiles.sandbox_stage(run, {1})
+    stage = casefiles.sandbox_stage(run)
     assert stage["dns"] == [] and stage["conn"] == [] and stage["stderr"] == []
     assert set(stage["phases"]) == {"install", "import", "execute"}
     assert "DA_TEST_TOKEN" in stage["canaries"]
-    assert stage["trace"][0].startswith(f"{RAW.name}:1: ")
+    assert "trace" not in stage  # trace lines sit with the findings that cite them
 
 
 def test_leaks_finds_key_prefix_value_and_host_paths():
@@ -266,7 +266,7 @@ def test_build_case_raises_when_rerun_disagrees(tmp_path):
     }  # fmt: skip
     with pytest.raises(ValueError, match="npm/npm-stealer/single_agent: rerun kept 0"):
         casefiles.build_case(
-            sample, {"single_agent": attempt}, tmp_path, FakeSandbox(FAKE)
+            sample, {"single_agent": attempt}, {"single_agent": log}, FakeSandbox(FAKE)
         )
 
 
@@ -339,3 +339,230 @@ def test_stage_io_refuses_calls_that_restart_the_conversation():
     fresh = casefiles.Call("Trace Analyst", "t", [_user("follow-up run")], [], 0.1)
     with pytest.raises(ValueError, match="Trace Analyst"):
         casefiles.stage_io([first, fresh])
+
+
+TRACE = "You analyze the system-call trace."
+CODE = "You read the source code."
+
+
+def _fn(name: str, args: dict) -> dict:
+    return {"type": "function_call", "name": name, "arguments": json.dumps(args)}
+
+
+ASK = {"reason": "r", "followup_run": {"clock_offset_days": 30}}
+
+
+def test_conversations_start_a_round_after_a_followup_request():
+    c = casefiles.Call
+    calls = [
+        c("Code Analyst", CODE, [_user("p")], [], 0),
+        c("Trace Analyst", TRACE, [_user("run 1")], [], 0),
+        c("Code Analyst", CODE, [_user("p"), {"type": "message"}], [], 0),
+        c("Investigator", INVESTIGATOR, [_user("i1")], [_fn("InvestigatorChoice", ASK)], 0),
+        c("Trace Analyst", TRACE, [_user("run 2")], [], 0),
+        c("Trace Analyst", TRACE, [_user("run 2"), {"type": "message"}], [], 0),
+        c("Investigator", INVESTIGATOR, [_user("i2")], [_fn("Verdict", {})], 0),
+    ]  # fmt: skip
+    got = [(role, n, len(cs)) for role, n, cs in casefiles.conversations(calls)]
+    assert got == [
+        ("Code Analyst", 1, 2),
+        ("Trace Analyst", 1, 1),
+        ("Investigator", 1, 1),
+        ("Trace Analyst", 2, 2),
+        ("Investigator", 2, 1),
+    ]
+
+
+def test_parsers_read_request_findings_and_what_passed():
+    finding = {"claim": "c", "ref_kind": "source", "ref": "a.js:1", "quote": "q"}
+    choice = casefiles.Call(
+        "Investigator", INVESTIGATOR, [], [_fn("InvestigatorChoice", ASK)], 0
+    )
+    verdict = {"verdict": {"label": "Safe"}, "followup_run": None}
+    decided = casefiles.Call(
+        "Investigator", INVESTIGATOR, [], [_fn("InvestigatorChoice", verdict)], 0
+    )
+    assert casefiles.followup_request(choice) == ASK
+    assert casefiles.followup_request(decided) is None
+    analyst = casefiles.Call(
+        "Code Analyst", CODE, [], [_fn("Findings", {"findings": [finding]})], 0
+    )
+    assert casefiles.findings_of(analyst) == [finding]
+    assert casefiles.findings_of(choice) == []
+    found = json.dumps({"findings": [finding, finding]})
+    prompt = f"Runs so far:\n- x\nValid findings of all runs:\n<untrusted_data>\n{found}\n</untrusted_data>\nGo."
+    asked = casefiles.Call("Investigator", INVESTIGATOR, [_user(prompt)], [], 0)
+    assert casefiles.passed_findings(asked) == [finding, finding]
+    plain = f"Valid findings:\n<untrusted_data>\n{json.dumps({'findings': []})}\n</untrusted_data>"
+    assert (
+        casefiles.passed_findings(
+            casefiles.Call("Investigator", INVESTIGATOR, [_user(plain)], [], 0)
+        )
+        == []
+    )
+    with pytest.raises(ValueError, match="no valid findings"):
+        casefiles.passed_findings(
+            casefiles.Call("Investigator", INVESTIGATOR, [_user("x")], [], 0)
+        )
+
+
+def test_rounds_add_a_followup_round_and_end_with_the_final_check():
+    assert casefiles.rounds_for("guarddog", 1) == [["package", "guarddog"]]
+    assert casefiles.rounds_for("rules_only", 1)[-1][-1] == "rules"
+    one = casefiles.rounds_for("specialists", 1)
+    assert one == [
+        [
+            "package",
+            "sandbox",
+            "report",
+            ["code", "trace"],
+            "check",
+            "investigator",
+            "evidence",
+            "verdict",
+        ]
+    ]
+    two = casefiles.rounds_for("followups", 2)
+    assert two[0] == one[0][:-2]
+    assert two[1] == [
+        "sandbox@2",
+        "report@2",
+        "trace@2",
+        "check@2",
+        "investigator@2",
+        "evidence",
+        "verdict",
+    ]
+    assert casefiles.rounds_for("pipeline", 1)[0][-4:] == [
+        "log",
+        "investigator",
+        "evidence",
+        "verdict",
+    ]
+
+
+def test_runs_left_reads_the_investigator_prompt():
+    asked = casefiles.Call(
+        "Investigator", INVESTIGATOR, [_user("Runs so far:\n- x\nFollow-up runs left: 0\n")], [], 0
+    )  # fmt: skip
+    assert casefiles.runs_left(asked) == 0
+    assert (
+        casefiles.runs_left(
+            casefiles.Call(
+                "Investigator", INVESTIGATOR, [_user("Valid findings:")], [], 0
+            )
+        )
+        is None
+    )
+
+
+def _shown(findings: list[dict]) -> list:
+    text = f"Valid findings of all runs:\n<untrusted_data>\n{json.dumps({'findings': findings})}\n</untrusted_data>"
+    return [_user(text)]
+
+
+def test_check_rounds_matches_the_findings_the_investigator_saw():
+    from doubleagent.sandbox.fake import FakeSandbox
+
+    report, sample = _stealer()
+    real = {
+        "claim": "c",
+        "ref_kind": "report",
+        "ref": "sensitive_reads[0]",
+        "quote": report["sensitive_reads"][0],
+    }
+    fake = {**real, "quote": "made up"}
+    other = {**real, "claim": "d"}
+    c = casefiles.Call
+
+    def convs(shown_2: list[dict]) -> list:
+        return [
+            (
+                "Code Analyst",
+                1,
+                [
+                    c(
+                        "Code Analyst",
+                        CODE,
+                        [],
+                        [_fn("Findings", {"findings": [real, fake]})],
+                        0,
+                    )
+                ],
+            ),
+            (
+                "Investigator",
+                1,
+                [
+                    c(
+                        "Investigator",
+                        INVESTIGATOR,
+                        _shown([real]),
+                        [_fn("InvestigatorChoice", ASK)],
+                        0,
+                    )
+                ],
+            ),
+            (
+                "Trace Analyst",
+                2,
+                [
+                    c(
+                        "Trace Analyst",
+                        TRACE,
+                        [],
+                        [_fn("Findings", {"findings": [other]})],
+                        0,
+                    )
+                ],
+            ),
+            (
+                "Investigator",
+                2,
+                [c("Investigator", INVESTIGATOR, _shown(shown_2), [], 0)],
+            ),
+        ]
+
+    got = casefiles.check_rounds(
+        sample, convs([other, real]), 2, FakeSandbox(FAKE), report
+    )
+    assert got["check"]["kept"] == [True, False] and got["check"]["passed"] == 1
+    assert got["check@2"]["kept"] == [True] and got["check@2"]["passed"] == 2
+    with pytest.raises(ValueError, match="round 2"):  # same count, different finding
+        casefiles.check_rounds(
+            sample, convs([real, real]), 2, FakeSandbox(FAKE), report
+        )
+
+
+def test_followup_round_refuses_a_run_that_does_not_match_its_settings():
+    report, sample = _stealer()
+    wrong = {**report, "params": {**report["params"], "clock_offset_days": 30}}
+    prompt = (
+        f"Behavior report:\n<untrusted_data>\n{json.dumps(wrong)}\n</untrusted_data>"
+    )
+    c = casefiles.Call
+    asked = (
+        "Investigator",
+        1,
+        [c("Investigator", INVESTIGATOR, [], [_fn("InvestigatorChoice", ASK)], 0)],
+    )
+    trace = ("Trace Analyst", 2, [c("Trace Analyst", TRACE, [_user(prompt)], [], 0)])
+    with pytest.raises(ValueError, match="round 2 shows run"):
+        casefiles.followup_round(sample, [asked, trace], 2)
+    with pytest.raises(ValueError, match="no follow-up run"):
+        casefiles.followup_round(sample, [asked], 2)
+
+
+def test_find_attempt_takes_the_first_dir_that_has_it(tmp_path):
+    from doubleagent.eval import harness
+
+    first, second = tmp_path / "a", tmp_path / "b"
+    for d in (first, second):
+        path = harness.attempt_path(d, "test", "pipeline", "npm/x", 0)
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+    assert casefiles.find_attempt(
+        [first, second], "test", "pipeline", "npm/x"
+    ).is_relative_to(first)
+    with pytest.raises(FileNotFoundError):
+        casefiles.find_attempt([first], "dev", "pipeline", "npm/x")

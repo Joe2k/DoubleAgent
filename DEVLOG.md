@@ -835,3 +835,11 @@ Four review rounds over the whole PR; each finding fixed with a test.
   attempts alone. Both builds refuse to write anything holding the API key, `sk-or-` or a host path.
 - The leak scan cannot flag every `/home/`: the sandbox's fake home `/home/dev` is all over traces and reports. It
   flags `/Users/` and the exporting user's own home instead.
+- A fifth case, chai-smart-assert from the test split, shows a follow-up run: none of the four dev cases' follow-up
+  attempts asked for one. The followups arm is split into rounds at each follow-up request; round 2 has the run's
+  settings, its report, a fresh Trace Analyst and the evidence check before the Investigator. That check is rerun
+  per finding and matched against the findings in the Investigator's prompt (round 1 kept 9 of 19, round 2 added 7).
+  Hard rules show as a branch from the first report, since they are worked out there and applied at the verdict.
+- In that case the Code Analyst wrote refs as `source:src/utils/swap.js:3` and the evidence check dropped all ten of
+  its findings, so no code evidence reached the Investigator in round 1. Without the `source:` prefix, 9 of the 10
+  pass.

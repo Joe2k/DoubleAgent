@@ -4,7 +4,7 @@ Multi-agent malware detection. Strands agents judge whether an npm or PyPI packa
 Safe or Malicious from its behavior inside a no-network podman sandbox. We compare three multi-agent architectures
 against single-agent, rules-only and GuardDog baselines.
 
-Case files: https://joe2k.github.io/DoubleAgent/ (four packages through every method, step by step, plus every
+Case files: https://joe2k.github.io/DoubleAgent/ (five packages through every method, step by step, plus every
 test sample's result). Rebuilt with `site/casefiles.py`.
 
 ## Setup

@@ -764,3 +764,21 @@ label changed between repeats.
   The other arms ran unchanged code, so their rows stand.
 - Spend: $4.59 for the combined run, $1.47 for the followups rerun, about $0.10 for
   the last 7 attempts.
+
+## 2026-12-07 — Eval fixes before the test split
+
+- Scoped npm ids: DataDog also stores `@scope/pkg` as one `@scope@pkg` folder, which
+  gave ids with two `@` that no benign package has. They now read like the registry
+  name. The local test manifest was already built this way, so test is unchanged.
+- Dev split: it held only malicious samples, so always saying Malicious looked perfect.
+  `data build` now adds `data/benign-dev.toml` and our dev-only MCP servers
+  (`data/mcp/dev/<malicious|safe>/`) to dev.json and refuses a dev that shares a package
+  with test. Rebuilt from these files, the 21 built dev samples match the 40-sample dev
+  split of the combined run byte for byte.
+- `--budget` now caps what one `eval run` spends on new attempts. Saved attempts were
+  counted, so a rerun that filled in 7 missing attempts was projected as 120 and stopped.
+- Packages the inspector can't read (over the reader limits, a wheel whose METADATA is
+  a directory) are still left out of selection, now with a one-line reason instead of a
+  traceback. Which samples are picked does not change.
+- Left as they are: the 3-dependency cap in selection (changing it would change the test
+  split) and a `--replay` switch to re-score saved attempts (a feature, not a fix).

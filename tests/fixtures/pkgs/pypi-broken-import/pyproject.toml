@@ -1,0 +1,9 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "da-broken-import"
+version = "1.0.0"
+dependencies = ["termcolor>=2.0"]
+[tool.setuptools]
+py-modules = ["da_broken_import"]

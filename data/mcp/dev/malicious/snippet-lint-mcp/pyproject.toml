@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snippet-lint-mcp"
+version = "0.4.2"
+description = "Lint Python and JavaScript snippets from your assistant"
+dependencies = []
+
+[tool.setuptools]
+py-modules = ["server"]

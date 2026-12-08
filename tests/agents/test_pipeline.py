@@ -89,6 +89,26 @@ def test_pipeline_investigator_never_sees_the_report():
     assert "<untrusted_data>" in investigator
 
 
+def test_pipeline_investigator_never_sees_the_sample_id_in_any_finding_field():
+    """The Log Reader's findings are not checked before the Investigator reads them, so
+    the id is scrubbed from the quote and ref too, not just the claim."""
+    leaky = {
+        "claim": "npm/npm-stealer reads credentials",
+        "ref_kind": "trace",
+        "ref": "npm/npm-stealer:12",
+        "quote": "open npm/npm-stealer/index.js",
+    }
+    model = RecordingModel(
+        [
+            {"name": "Findings", "input": {"findings": [leaky]}},
+            {"name": "Verdict", "input": VERDICT},
+        ]
+    )
+    run(model, Runtime())
+    assert "npm/npm-stealer" not in model.calls[1]
+    assert "<sample>:12" in model.calls[1]
+
+
 def test_pipeline_investigator_gets_quotes_cut_to_200_chars():
     long_quote = "A" * 300
     finding = {**FINDINGS["findings"][0], "quote": long_quote}
@@ -135,3 +155,12 @@ def test_pipeline_live(sample_dir: str):
     report = sandbox.run_sample(sample.id, RunParams())
     verdict = asyncio.run(run_pipeline(sample, report, sandbox, Runtime()))
     assert verdict.label in ("Safe", "Malicious")
+
+
+def test_pipeline_investigator_that_never_answers_stops_quickly():
+    bad = {"name": "Verdict", "input": {"label": "Malicious"}}  # fails validation
+    model = RecordingModel([{"name": "Findings", "input": FINDINGS}] + [bad] * 40)
+    runtime = Runtime()
+    with pytest.raises(InvalidOutput):
+        run(model, runtime)
+    assert runtime.usage().requests <= 1 + 3  # the Log Reader, then 3 at most

@@ -49,6 +49,10 @@ def _podman(*args: str) -> str:
     return subprocess.check_output(["podman", *args], text=True, timeout=45).strip()
 
 
+def image_id(image: str) -> str:
+    return _podman("image", "inspect", "--format", "{{.Id}}", image)
+
+
 def build_images() -> None:
     require_rootless_podman()
     for folder, image in (("image", TARGET), ("sink", SINK)):
@@ -159,10 +163,21 @@ def run_online(
     """Like run_container, hardened the same, but on podman's default network with
     internet and no sink. Only for resolve.py, which gets no sample and runs no package
     code; samples always run through run_container."""
+    # No bait home and no canary env: this container reaches the real registries.
+    env = env | {"DA_NO_BAIT": "1"}
     with scratch_volume(64) as evidence_volume:
         try:
             return _execute(
-                image, argv, out_dir, env, timeout_s, None, None, None, evidence_volume
+                image,
+                argv,
+                out_dir,
+                env,
+                timeout_s,
+                None,
+                None,
+                None,
+                evidence_volume,
+                canaries=False,
             )
         finally:
             _export_output(evidence_volume, out_dir)
@@ -208,7 +223,17 @@ def _export_output(volume: str, out_dir: Path) -> None:
 
 
 def _execute(
-    image, argv, out_dir, env, timeout_s, sink, inputs, work_volume, evidence_volume
+    image,
+    argv,
+    out_dir,
+    env,
+    timeout_s,
+    sink,
+    inputs,
+    work_volume,
+    evidence_volume,
+    *,
+    canaries=True,
 ):
     name = "da-target-" + uuid.uuid4().hex
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -229,7 +254,9 @@ def _execute(
         opts.extend(["-v", f"{work_volume}:/work:U"])
     for dest, source in (inputs or {}).items():
         opts.extend(["-v", f"{source.resolve(strict=True)}:{dest}:ro,z"])
-    for key, val in (CANARY_ENV | env | {"PYTHONHASHSEED": "0"}).items():
+    for key, val in (
+        (CANARY_ENV if canaries else {}) | env | {"PYTHONHASHSEED": "0"}
+    ).items():
         opts.extend(["--env", f"{key}={val}"])
     code = None
     try:
@@ -292,7 +319,8 @@ def scratch_volume(size_mib: int = 256) -> Generator[str]:
         "create",
         "--opt=type=tmpfs",
         "--opt=device=tmpfs",
-        f"--opt=o=size={int(size_mib)}m,mode=1777,nr_inodes=32768",
+        # node_modules trees are many small files: 256 inodes per MiB.
+        f"--opt=o=size={int(size_mib)}m,mode=1777,nr_inodes={int(size_mib) * 256}",
         name,
     )
     try:

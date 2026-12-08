@@ -115,6 +115,18 @@ def test_hand_review_exclusions(tmp_path):
 # ------------------------------------------------------------------ paths
 
 
+def test_a_scoped_npm_folder_reads_like_its_registry_name():
+    """DataDog also stores `@scope/pkg` as one `@scope@pkg` folder; an id with two `@`
+    would look unlike any benign package and give the label away."""
+    npm = select.parse_path(
+        "samples/npm/compromised_lib/@mastra@azure/0.2.3/2025-01-01-@mastra@azure-v0.2.3.zip",
+        COMMIT,
+    )
+    assert npm is not None
+    assert npm["name"] == "@mastra/azure"
+    assert npm["id"] == "npm/@mastra_azure-0.2.3"
+
+
 def test_parse_path_npm_pypi_and_skill():
     npm = select.parse_path(
         "samples/npm/malicious_intent/@scope/pkg/9.9.9/2026-07-02-@scope-pkg-v9.9.9.zip",
@@ -289,6 +301,16 @@ def test_inspect_rejects_bad_output(tmp_path):
         select.inspect(
             tmp_path / "a.zip", None, ecosystem="npm", run_container=lambda _: "{}"
         )
+
+
+def test_a_failed_read_is_one_line_not_a_traceback(tmp_path):
+    def fake(_command):
+        return json.dumps({"error": "ValueError: archive exceeds reader limits"})
+
+    with pytest.raises(
+        InspectError, match=r"^ValueError: archive exceeds reader limits$"
+    ):
+        select.inspect(tmp_path / "a.zip", None, ecosystem="pypi", run_container=fake)
 
 
 @pytest.mark.podman
@@ -478,3 +500,17 @@ def test_cli_sizes():
     assert cli._sizes("npm=8, pypi=2") == {"npm": 8, "pypi": 2}
     with pytest.raises(Exception, match="ecosystem=n"):
         cli._sizes("mcp=3")
+
+
+@pytest.mark.podman
+@pytest.mark.skipif(
+    platform.system() != "Linux" or platform.machine() != "aarch64",
+    reason="arm64 Lima",
+)
+def test_a_malformed_wheel_is_reported_in_one_line(tmp_path):
+    artifact = tmp_path / "pkg.zip"
+    with zipfile.ZipFile(artifact, "w") as zf:
+        zf.writestr("pkg-1.0.dist-info/METADATA/x", "")
+        zf.writestr("pkg/__init__.py", "")
+    with pytest.raises(InspectError, match=r"^IsADirectoryError: .*METADATA"):
+        select.inspect(artifact, None, ecosystem="pypi")

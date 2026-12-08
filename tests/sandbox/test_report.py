@@ -553,3 +553,61 @@ def test_npm_started_by_a_nested_driver_is_reported(tmp_path):
     report = report_for(tmp_path)
     assert report.files_written == ["/work/app/node_modules/other/index.js"]
     assert report.sensitive_reads == ["/home/dev/.npmrc"]
+
+
+def test_secret_env_reads_outrank_tool_noise(tmp_path):
+    """npm and pip read 50-120 env vars of their own (CI detection, settings). Those
+    must neither push out the secrets a package reads nor mark every report cut."""
+    noise = [f"CI_VENDOR_{n}" for n in range(120)]
+    secrets = ["AWS_SECRET_ACCESS_KEY", "NPM_TOKEN", *CANARY_ENV]
+    (tmp_path / "env.log").write_text("\n".join([*noise, *secrets]) + "\n")
+    report = report_for(tmp_path)
+    assert set(secrets) <= set(report.env_reads)
+    assert len(report.env_reads) <= 30
+    assert not report.truncated  # only tool noise was left out
+
+    npm_own = [f"npm_config_setting_{n}" for n in range(40)]  # npm's, lower-case
+    (tmp_path / "env.log").write_text("\n".join([*npm_own, "NPM_TOKEN"]) + "\n")
+    report = report_for(tmp_path)
+    assert report.env_reads[0] == "NPM_TOKEN" and not report.truncated
+
+    many = [f"SERVICE_{n}_TOKEN" for n in range(40)]
+    (tmp_path / "env.log").write_text("\n".join(many) + "\n")
+    assert report_for(tmp_path).truncated  # secret-looking reads were dropped
+
+
+def test_a_long_argument_cut_by_strace_shows_but_is_not_a_lost_report(tmp_path):
+    """pip runs every sdist's setup.py through a long -c script; strace keeps 256 bytes
+    of it. The cut shows as "..." in argv; only dropped arguments mark the report."""
+    script = "x" * 256
+    (tmp_path / "trace.execute.7").write_text(
+        f'10:00:00.000000 execve("/usr/bin/python", ["python", "-c", "{script}"...], '
+        "0x1 /* 3 vars */) = 0\n"
+    )
+    report = report_for(tmp_path)
+    assert report.processes[0].argv[-1].endswith("...")
+    assert not report.truncated
+    (tmp_path / "trace.execute.7").write_text(
+        '10:00:00.000000 execve("/usr/bin/python", ["python", "a", ...], '
+        "0x1 /* 3 vars */) = 0\n"
+    )
+    assert report_for(tmp_path).truncated
+
+
+def test_search_trace_hides_the_sandbox_own_env_log(tmp_path):
+    """The env hooks log each read name to /out/env.log from inside the sample's own
+    process; that is our instrumentation, not the package, so agents never see it."""
+    (tmp_path / "trace.install.7").write_text(
+        '10:00:00.000000 openat(AT_FDCWD, "/out/env.log", O_WRONLY|O_APPEND) = 17</out/env.log>\n'
+        '10:00:00.000001 write(17</out/env.log>, "HOME\\n", 5) = 5\n'
+        '10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4\n'
+        # The package's own write that merely names the log is still shown.
+        '10:00:00.000003 write(5<socket:[9]>, "HOME </out/env.log>", 19) = 19\n'
+    )
+    assert search_trace(tmp_path, "HOME|env") == [
+        f'{tmp_path.name}:3: 10:00:00.000002 write(3</work/sample/x>, "HOME", 4) = 4',
+        (
+            f"{tmp_path.name}:4: 10:00:00.000003 write(5<socket:[9]>, "
+            '"HOME </out/env.log>", 19) = 19'
+        ),
+    ]

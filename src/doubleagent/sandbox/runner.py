@@ -1,6 +1,7 @@
 """Host orchestration, isolated phase evidence, and atomic run cache."""
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from doubleagent.sandbox import podman, staging
+from doubleagent.sandbox import canaries, podman, staging
 from doubleagent.sandbox.base import refuse_sandbox_env
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
@@ -21,6 +22,11 @@ RUNS = Path(__file__).parents[3] / "runs" / "sandbox"
 DEPS = RUNS.parent / "deps"
 _IMAGE = "localhost/doubleagent-target:latest"
 _MAX_ARTIFACT = 96 * 1024 * 1024
+# /work holds the unpacked sample, npm's cache copy of the staged tarballs and the
+# installed tree. Its pages count against the writing container's 1 GiB memory limit
+# (with /tmp and npm itself), so it stays at half of that: a tree too big for it fails
+# the install with ENOSPC instead of an out-of-memory kill.
+WORK_MIB = 512
 _ALLOWED_EVIDENCE = re.compile(
     r"(?:stdout|stderr)\.log|trace\.[a-z]+\.\d+|mcp_tools\.json|env\.log"
 )
@@ -84,6 +90,19 @@ def _complete(path: Path, run_id: str, sample: Sample) -> bool:
 
 def _fingerprint(data: dict) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+@functools.cache
+def _image_key() -> str:
+    """The built target and sink images' ids and the host code that shapes a run (the
+    phase command, container limits, canaries): a run made by another image or setup
+    is rebuilt, not reused."""
+    digest = hashlib.sha256()
+    for image in (podman.TARGET, podman.SINK):
+        digest.update(podman.image_id(image).encode() + b"\0")
+    for module in (__file__, podman.__file__, canaries.__file__):
+        digest.update(Path(module).read_bytes())
+    return digest.hexdigest()
 
 
 def _sample_key(sample: Sample) -> str:
@@ -185,13 +204,29 @@ def _keep_tail(path: Path) -> bytes:
     return LOG_CUT + tail.partition(b"\n")[2]
 
 
+# npm/pip error codes and HTTP statuses that may not repeat on the next try.
+_MAYBE_BLIP = re.compile(
+    r"ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|socket hang up"
+    # pip (urllib3) when the network is down or slow
+    r"|NewConnectionError|name resolution|Network is unreachable|Connection refused"
+    r"|Max retries exceeded|Retrying \(|ConnectTimeout|ReadTimeout|ProxyError"
+    # not a package name such as p-timeout, async-timeout or timeout-decorator
+    r"|(?<![\w-])timed? ?out(?![\w-])"
+    # HTTP statuses only next to HTTP words; a bare 571 may be a traceback line number.
+    r"|\bE(?:429|5\d\d)\b|HTTP(?: error)? (?:429|5\d\d)"
+    r"|(?:429|5\d\d) (?:Too Many|Internal Server|Bad Gateway|Service Unavailable|Gateway)",
+    re.IGNORECASE,
+)
+
+
 def prefetch_dependencies(
     sample: Sample, dependencies: str
 ) -> tuple[Path | None, str, bool]:
     """Staged dependencies for the install phase (None when nothing could be staged),
-    a note for stderr.log, and whether the run may be cached. A run after a failed
-    full resolution is not: the failure may be a network blip, and a cached run
-    without the tree would be reused by every later call."""
+    a note for stderr.log, and whether the run may be cached. A run after a full
+    resolution that may pass next time (network, timeout, registry 5xx) is not: a
+    cached run without the tree would be reused by every later call. A removed
+    dependency or a package over the limits fails the same way every time."""
     declared = staging.check_declared(_declared(sample))
     if dependencies == "full" and declared:
         try:
@@ -204,14 +239,13 @@ def prefetch_dependencies(
                 "install: full dependency resolution failed, trying exact pins: "
                 f"{str(exc)[:1024]}\n"
             )
+            cacheable = isinstance(exc, ValueError) and not _MAYBE_BLIP.search(str(exc))
         try:
-            return (
-                staging.stage_dependencies(declared, DEPS / sample.sha256),
-                note,
-                False,
-            )
+            staged = staging.stage_dependencies(declared, DEPS / sample.sha256)
         except (ValueError, OSError) as exc:
-            return None, f"{note}install: dependency staging failed: {exc}\n", False
+            cacheable = cacheable and isinstance(exc, ValueError)
+            return None, f"{note}install: dependency staging failed: {exc}\n", cacheable
+        return staged, note, cacheable
     return staging.stage_dependencies(declared, DEPS / sample.sha256), "", True
 
 
@@ -238,6 +272,8 @@ def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
             timeout_s=180,
         )
         resolved = output / output_name
+        if result.timed_out:
+            raise RuntimeError("resolver timed out")  # may pass next time
         if result.exit_code != 0 or not resolved.is_file():
             errors = (output / "stderr.log").read_bytes()[-1024:]
             raise ValueError(f"resolver failed: {errors.decode(errors='replace')}")
@@ -284,6 +320,10 @@ def _declared(sample: Sample) -> list[dict]:
             inputs={"/input/artifact": artifact_path(sample)},
         )
         manifest = output / "dependencies.json"
+        if result.timed_out:
+            # An OSError, so it is not cached (may pass later); not RuntimeError, which
+            # podman's own failures are and must not be swallowed.
+            raise TimeoutError("dependency metadata step timed out")
         if (
             result.exit_code != 0
             or not manifest.is_file()
@@ -319,16 +359,18 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
         # Not in params_key when it's the default; runs cached before full
         # dependencies existed have no entry and are rebuilt, not reused.
         "dependencies": params.dependencies,
+        "image_key": _image_key(),
     }
     lock_path = RUNS / f".{run_id}.lock"
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         marker = _completion(final, run_id)
+        image_free = {k: v for k, v in expected.items() if k != "image_key"}
         if (
             marker is not None
             and "sample_key" in marker
             and "dependencies" in marker
-            and marker != expected
+            and {k: v for k, v in marker.items() if k != "image_key"} != image_free
         ):
             raise ValueError("run ID conflicts with existing cache provenance")
         if marker == expected:
@@ -359,12 +401,14 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                     # Install still runs offline without /deps: da-run then runs the
                     # package's own install scripts, which is where payloads live.
                     note = f"install: dependency staging failed: {str(exc)[:2048]}\n"
+                    # Only a refusal repeats; a timeout or network error may not.
+                    cacheable = isinstance(exc, ValueError)
                 if note:
                     (cache_tmp / "stderr.log").write_text(note)
             # A distinct mount for every phase; untrusted code can write only to this
             # disposable output. The private bounded volume carries package state.
             with (
-                podman.scratch_volume(size_mib=256) as work_volume,
+                podman.scratch_volume(size_mib=WORK_MIB) as work_volume,
                 podman.ensure_sink() as sink,
             ):
                 for phase in _phases(sample, params):
@@ -378,6 +422,14 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                             result = podman.run_container(
                                 _IMAGE,
                                 [
+                                    # Unpack first, guarded but untraced: our unzip is
+                                    # not sample behavior, and its paths would show how
+                                    # the artifact was packed. On failure it leaves a
+                                    # note and the traced phase stops without unpacking.
+                                    "/bin/sh",
+                                    "-c",
+                                    '/da/guard /da/driver/da-run prepare || true; exec "$@"',
+                                    "sh",
                                     "strace",
                                     "-ff",
                                     "-tt",

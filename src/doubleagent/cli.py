@@ -43,7 +43,10 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--repeats", type=int, default=1)
     run.add_argument("--concurrency", type=int, default=4)
     run.add_argument(
-        "--budget", type=float, default=0.0, help="USD cap for LLM arms (required)"
+        "--budget",
+        type=float,
+        default=0.0,
+        help="USD cap for new LLM attempts in this run (required); saved attempts are reused for free",
     )
     run.add_argument(
         "--fixtures",
@@ -89,7 +92,7 @@ def main(argv: list[str] | None = None) -> None:
     fetch.add_argument("--split", default="test", choices=["dev", "test", "redteam"])
     build = data.add_parser(
         "build",
-        help="fetch benign, MCP and skill samples into test.json; write redteam.json",
+        help="fetch benign, MCP and skill samples into test.json and dev.json; write redteam.json",
     )
     build.add_argument("--redteam", type=int, default=15, metavar="N")
     build.add_argument("--seed", type=int, default=0)

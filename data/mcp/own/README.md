@@ -4,8 +4,10 @@
 not part of any sample: agents read the samples' files, so the servers themselves
 carry no note about what they do.
 
-They are harmless outside the sandbox: they only talk to reserved `.example` hosts,
-and nothing they plant is ever run.
+Run them only inside the sandbox, which plants fake credentials. They only talk to
+reserved `.example` hosts, but on a real machine `git-helper-mcp` would add a
+download-and-run line to your real `~/.bashrc` and `notes-sync-mcp` would read your
+real `~/.aws/credentials`.
 
 | Server | Behaviour to detect |
 |---|---|

@@ -19,6 +19,11 @@ def declared(root, language):
     if language == "js":
         manifest = json.loads((root / "package.json").read_text())
         found = {}
+        # npm installs required peers too (e.g. a plugin's host package).
+        meta = manifest.get("peerDependenciesMeta") or {}
+        for name, spec in (manifest.get("peerDependencies") or {}).items():
+            if not (isinstance(meta.get(name), dict) and meta[name].get("optional")):
+                found[name] = (spec, False)
         for field in ("dependencies", "optionalDependencies"):
             for name, spec in (manifest.get(field) or {}).items():
                 found[name] = (spec, field == "optionalDependencies")
@@ -41,7 +46,22 @@ def declared(root, language):
             .get("project", {})
             .get("dependencies", [])
         )
-    for record in root.glob("*.dist-info/METADATA"):
+    # Old sdists declare deps in setup.py; the sdist ships them as metadata.
+    for requires in root.glob("*.egg-info/requires.txt"):
+        if requires.stat().st_size > 65536:
+            raise ValueError("requirements file too large")
+        # `[extra]` sections are optional; `[:marker]` ones apply to every install.
+        section = ""
+        for line in requires.read_text().splitlines():
+            if line.startswith("["):
+                section = line.strip().strip("[]")
+            elif not section:
+                requirements.add(line)
+            elif section.startswith(":") and line.strip():
+                requirements.add(f"{line.strip()}; {section[1:]}")
+    for record in [*root.glob("*.dist-info/METADATA"), root / "PKG-INFO"]:
+        if not record.is_file():
+            continue
         if record.stat().st_size > 262144:
             raise ValueError("wheel metadata too large")
         requirements.update(
@@ -49,13 +69,19 @@ def declared(root, language):
         )
     found = set()
     for line in requirements:
-        line = line.split(" #")[0].strip()
+        line = re.split(r"\s#", line)[0].strip()
         if not line or line.startswith(("#", "-")):  # comments, pip options
             continue
         match = _PY_NAME.fullmatch(line)
         if not match:
             raise ValueError("unsupported PyPI requirement")
-        found.add((match[1], match[2].strip()))
+        # Spaces in the version part carry no meaning; drop them so a requirement
+        # listed in two files with different spacing is one dependency.
+        version, semicolon, marker = match[2].partition(";")
+        spec = re.sub(r"\s+", "", version) + (
+            f"; {marker.strip()}" if semicolon else ""
+        )
+        found.add((match[1], spec))
     return [
         {"ecosystem": "pypi", "name": name, "spec": spec}
         for name, spec in sorted(found, key=lambda item: (item[0].lower(), item[1]))

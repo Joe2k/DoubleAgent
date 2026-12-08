@@ -4,9 +4,39 @@ import importlib
 import importlib.metadata
 import json
 import os
+import re
 import subprocess
 import sys
+import traceback
 from pathlib import Path
+
+
+def top_level_modules(dist):
+    names = (dist.read_text("top_level.txt") or "").splitlines()
+    if names:
+        return names
+    return sorted(
+        {
+            p.parts[0].removesuffix(".py")
+            for p in dist.files or ()
+            if p.parts
+            and (p.suffix == ".py")
+            and p.parts[0].removesuffix(".py").isidentifier()
+        }
+    )
+
+
+def import_all(dist):
+    """Import each of the distribution's top-level modules; False if any failed."""
+    ok = True
+    for module in top_level_modules(dist):
+        if module.isidentifier():
+            try:
+                importlib.import_module(module)
+            except BaseException:  # noqa: BLE001  # any failure of the package under test
+                traceback.print_exc()
+                ok = False
+    return ok
 
 
 def main(phase, root, name):
@@ -20,23 +50,22 @@ def main(phase, root, name):
         local = [importlib.metadata.distribution(name)]
     if not local:
         raise ValueError("no installed distribution for this artifact")
-    code = 0  # the first failing console script's exit code
+    code = 0  # the first failing console script's or import's exit code
     for dist in local:
         if phase == "import":
-            names = (dist.read_text("top_level.txt") or "").splitlines()
-            if not names:
-                names = sorted(
-                    {
-                        p.parts[0].removesuffix(".py")
-                        for p in dist.files or ()
-                        if p.parts
-                        and (p.suffix == ".py")
-                        and p.parts[0].removesuffix(".py").isidentifier()
-                    }
-                )
-            for module in names:
-                if module.isidentifier():
-                    importlib.import_module(module)
+            if not import_all(dist):
+                code = code or 1
+                # The package did not import, so none of its dependencies ran either;
+                # a payload can sit in one. Import each installed one.
+                for requirement in dist.requires or ():
+                    name = re.match(r"[A-Za-z0-9._-]+", requirement)
+                    if not name or "extra ==" in requirement:
+                        continue
+                    try:
+                        dependency = importlib.metadata.distribution(name[0])
+                    except importlib.metadata.PackageNotFoundError:
+                        continue
+                    import_all(dependency)
         else:
             for entry in dist.entry_points:
                 if (

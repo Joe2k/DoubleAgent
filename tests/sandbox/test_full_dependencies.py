@@ -1,5 +1,6 @@
 """The default box installs a sample's full dependency tree, resolved before the run."""
 
+import contextlib
 import json
 
 import pytest
@@ -71,3 +72,63 @@ def test_only_this_platforms_optional_binaries_are_staged(tmp_path, monkeypatch)
     (tree,) = runner.DEPS.glob("*-full")
     # esbuild itself and @esbuild/linux-arm64; not the other 20+ platforms.
     assert len(list(tree.glob("*.tgz"))) == 2
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+@pytest.mark.parametrize(
+    ("name", "ecosystem", "dependency"),
+    [
+        ("npm-broken-import", "npm", b"node_modules/debug/"),
+        ("pypi-broken-import", "pypi", b"site-packages/termcolor/"),
+    ],
+)
+def test_a_package_that_fails_to_import_still_loads_its_dependencies(
+    tmp_path, monkeypatch, name, ecosystem, dependency
+):
+    """A payload in a dependency runs at import; a broken package must not hide it."""
+    fixture = sample(tmp_path, monkeypatch, name, ecosystem)
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    assert raw.phases["import"].exit_code != 0  # the package itself still failed
+    traces = b"".join(t.read_bytes() for t in raw.dir.glob("trace.import.*"))
+    assert dependency in traces, (raw.dir / "stderr.log").read_text()
+
+
+def test_the_resolver_gets_no_bait(tmp_path, monkeypatch):
+    """It is the one container with internet: a bait ~/.npmrc or canary env would send
+    fake secrets to the real registries."""
+    calls = []
+    monkeypatch.setattr(
+        runner.podman, "_execute", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    monkeypatch.setattr(runner.podman, "_export_output", lambda *_: None)
+
+    @contextlib.contextmanager
+    def volume(*_):
+        yield "da-work-x"
+
+    monkeypatch.setattr(runner.podman, "scratch_volume", volume)
+    runner.podman.run_online("img", ["x"], out_dir=tmp_path, env={}, timeout_s=1)
+    [(args, kwargs)] = calls
+    assert kwargs == {"canaries": False}
+    assert args[3]["DA_NO_BAIT"] == "1"
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+def test_an_es_module_only_package_runs_at_import(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch, "npm-esm-only", "npm")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (raw.dir / "stderr.log").read_text()
+    assert raw.phases["import"].exit_code == 0, errors
+    assert "ESM_OK" in (raw.dir / "stdout.log").read_text()
+
+
+@pytest.mark.podman
+@pytest.mark.usefixtures("podman_ready")
+def test_a_source_package_with_a_non_setuptools_backend_installs(tmp_path, monkeypatch):
+    fixture = sample(tmp_path, monkeypatch, "pypi-hatchling", "pypi")
+    raw = runner.run_in_sandbox(fixture, RunParams(phases=("install", "import")))
+    errors = (raw.dir / "stderr.log").read_text()
+    assert raw.phases["install"].exit_code == 0, errors
+    assert "HATCH_OK" in (raw.dir / "stdout.log").read_text()

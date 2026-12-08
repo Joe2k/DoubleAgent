@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fakes import RoleModel, default_run_id, findings, upload_line
 
+from doubleagent.agents.graph import ANALYST_REQUESTS, ANALYST_TURNS
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
     INVESTIGATOR,
@@ -14,6 +15,7 @@ from doubleagent.agents.prompts import (
     Findings,
 )
 from doubleagent.agents.specialists import run_specialists
+from doubleagent.agents.tools import LAST_TOOL_TURN_NOTE, TOOL_TURNS_USED_UP
 from doubleagent.runtime import InvalidOutput, Runtime
 from doubleagent.sandbox.fake import FakeSandbox
 from doubleagent.schemas import RunParams, Sample
@@ -99,6 +101,15 @@ def test_invalid_findings_never_reach_investigator():
     run(model)
     [investigator] = model.calls[INVESTIGATOR]
     assert "evil.example" not in investigator
+    assert "index.js reads the credentials file" in investigator
+
+
+def test_a_line_range_ref_is_checked_from_its_first_line():
+    ranged = CODE_FINDING | {"ref": "index.js:13-14"}
+    model = role_model([TRACE_FINDING], [ranged])
+    run(model)
+    [investigator] = model.calls[INVESTIGATOR]
+    assert "index.js:13" in investigator
     assert "index.js reads the credentials file" in investigator
 
 
@@ -193,3 +204,48 @@ def test_specialists_live(sample_dir: str):
     report = sandbox.run_sample(sample.id, RunParams())
     verdict = asyncio.run(run_specialists(sample, report, sandbox, Runtime()))
     assert verdict.label in ("Safe", "Malicious")
+
+
+SEARCH = {
+    "name": "search_trace",
+    "input": {"run_id": default_run_id("npm/npm-stealer"), "pattern": "open"},
+}
+
+
+def test_an_analyst_out_of_tool_turns_is_told_to_answer():
+    model = RoleModel(
+        {
+            TRACE_ANALYST: [SEARCH] * (ANALYST_TURNS + 1) + [findings(TRACE_FINDING)],
+            CODE_ANALYST: [findings(CODE_FINDING)],
+            INVESTIGATOR: [{"name": "Verdict", "input": VERDICT}],
+        }
+    )
+    assert run(model).label == "Malicious"
+    calls = model.calls[TRACE_ANALYST]
+    assert len(calls) == ANALYST_TURNS + 2
+    assert LAST_TOOL_TURN_NOTE not in calls[ANALYST_TURNS - 1]
+    assert LAST_TOOL_TURN_NOTE in calls[ANALYST_TURNS]
+    assert TOOL_TURNS_USED_UP in calls[-1]
+
+
+def test_an_analyst_that_never_answers_stops_without_using_the_budget():
+    model = RoleModel(
+        {
+            TRACE_ANALYST: [SEARCH] * 50,
+            CODE_ANALYST: [findings(CODE_FINDING)],
+            INVESTIGATOR: [{"name": "Verdict", "input": VERDICT}],
+        }
+    )
+    runtime = Runtime()
+    with pytest.raises(InvalidOutput):
+        run(model, runtime=runtime)
+    assert len(model.calls[TRACE_ANALYST]) == ANALYST_REQUESTS
+
+
+def test_claims_never_name_the_sample_to_the_investigator():
+    named = TRACE_FINDING | {"claim": "npm/npm-stealer reads the AWS credentials"}
+    model = role_model([named], [CODE_FINDING])
+    run(model)
+    [investigator] = model.calls[INVESTIGATOR]
+    assert "npm/npm-stealer" not in investigator
+    assert "reads the AWS credentials" in investigator

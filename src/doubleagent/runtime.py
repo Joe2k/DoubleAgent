@@ -50,19 +50,21 @@ from strands.tools.executors import SequentialToolExecutor
 from strands.types.exceptions import StructuredOutputException
 from strands.types.streaming import StreamEvent
 
+# Pinned ids only: replays need the exact model. gpt-oss-20b, the first small model,
+# often broke tool calls and forced structured output on dev.
 MODELS: dict[str, str] = {
-    "small": "openai/gpt-oss-20b",
-    "large": "deepseek/deepseek-v4-flash-0731",
+    "small": "deepseek/deepseek-v4.1-flash-1017",
+    "large": "deepseek/deepseek-v4.1-flash-1017",
 }
-# Dev-set comparison candidates. gpt-oss-safeguard-20b is OpenAI's policy-following safety
-# reasoning model (security-tuned; same price as gpt-oss-20b; tools + structured output on OpenRouter).
+# Dev-set comparison candidates.
 # Override a model size with DOUBLEAGENT_MODEL_SMALL / DOUBLEAGENT_MODEL_LARGE (any OpenRouter id).
 # Replays need the same DOUBLEAGENT_MODEL_* values as the recording run; persist `models_used` with each verdict.
 MODEL_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "small": ("openai/gpt-oss-20b", "openai/gpt-oss-safeguard-20b"),
-    "large": ("deepseek/deepseek-v4-flash-0731", "openai/gpt-oss-safeguard-20b"),
+    "small": ("deepseek/deepseek-v4.1-flash-1017", "openai/gpt-oss-20b"),
+    "large": ("deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-flash-0731"),
 }
-OPENROUTER_PROVIDER: dict[str, Any] = {"data_collection": "deny"}
+# Groq's gpt-oss host often failed to parse tool calls ("tool_use_failed"); keep it out.
+OPENROUTER_PROVIDER: dict[str, Any] = {"data_collection": "deny", "ignore": ["groq"]}
 HTTP_TIMEOUT_SECONDS = 120  # seconds per real HTTP attempt
 HTTP_RETRIES = 2  # transient 429/5xx; requests are counted once, by the Strands hook
 

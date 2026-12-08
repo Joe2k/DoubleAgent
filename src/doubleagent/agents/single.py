@@ -42,9 +42,11 @@ async def run_single_agent(
             SINGLE,
             model_size="large",
             tools=[
-                *trace_tools(client),
-                *source_tools(client),
-                followup_run_tool(client, runtime),
+                # Told to answer with requests to spare, as the analysts are: a
+                # refused call, the answer, a forced structured output, one retry.
+                *trace_tools(client, runtime.request_limit - 4),
+                *source_tools(client, runtime.request_limit - 4),
+                followup_run_tool(client, runtime, runtime.request_limit - 4),
             ],
             structured_output_model=Verdict,
             model=model,

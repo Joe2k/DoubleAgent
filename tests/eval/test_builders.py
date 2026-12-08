@@ -541,3 +541,139 @@ def test_fetch_built_rebuilds_only_missing_and_checks_sha(tmp_path):
         assert hashlib.sha256(data).hexdigest() == sample.sha256
     assert fetch(build_benign=unused) == []
     assert not list(samples.glob(".rebuild-*"))
+
+
+# ------------------------------------------------------------------ dev split
+
+
+def test_build_manifests_gives_dev_its_own_benign_and_mcp_samples(tmp_path):
+    """Dev had only malicious samples, so always saying Malicious looked perfect."""
+    manifest_dir = tmp_path / "manifests"
+    manifest_dir.mkdir()
+    test_picked, dev_picked = stealers(tmp_path)[:2], stealers(tmp_path)[2:]
+    (manifest_dir / "test.json").write_text(
+        Manifest(split="test", seed=3, samples=test_picked).model_dump_json()
+    )
+    stale = dev_picked[0].model_copy(
+        update={"id": "npm/old-1", "label": "Safe", "dataset": "benign-popular"}
+    )
+    (manifest_dir / "dev.json").write_text(
+        Manifest(split="dev", seed=3, samples=[*dev_picked, stale]).model_dump_json()
+    )
+
+    def safe(name: str) -> Sample:
+        return dev_picked[0].model_copy(
+            update={
+                "id": f"npm/{name}-1",
+                "name": name,
+                "label": "Safe",
+                "dataset": "benign-popular",
+            }
+        )
+
+    def build(dev: list[Sample]):
+        return builders.build_manifests(
+            redteam=0,
+            seed=0,
+            manifest_dir=manifest_dir,
+            build_benign=lambda: [safe("lodash")],
+            build_pair=lambda: (safe("pm0"), safe("pm1")),
+            build_mcp=list,
+            build_injected=lambda m, n, s: [],
+            build_dev=lambda: dev,
+        )
+
+    built = build([safe("ms")])
+    assert built["dev"].samples == [*dev_picked, safe("ms")]
+    assert built["dev"].seed == 3
+    assert dataset.load("dev", manifest_dir) == built["dev"]
+    with pytest.raises(ValueError, match="dev and test share npm/lodash"):
+        build([safe("lodash")])
+
+
+def test_dev_mcp_labels_come_from_their_folder(tmp_path):
+    for label, name in (("malicious", "leaky"), ("safe", "todo")):
+        server = tmp_path / "dev" / label / name
+        server.mkdir(parents=True)
+        (server / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\nversion = "1.0"\n'
+        )
+        (server / "server.py").write_text("print('hi')\n")
+    samples = builders.dev_mcp_samples(tmp_path / "s", tmp_path / "dev")
+    assert [(s.id, s.label, s.dataset) for s in samples] == [
+        ("mcp/leaky-1.0", "Malicious", "own-dev"),
+        ("mcp/todo-1.0", "Safe", "own-dev"),
+    ]
+    (tmp_path / "dev" / "benign").mkdir()
+    (tmp_path / "dev" / "safe" / "todo").rename(tmp_path / "dev" / "benign" / "todo")
+    with pytest.raises(BuildError, match="malicious or safe"):
+        builders.dev_mcp_samples(tmp_path / "s", tmp_path / "dev")
+
+
+def test_fetch_built_rebuilds_missing_dev_samples(tmp_path):
+    manifest_dir, samples = tmp_path / "manifests", tmp_path / "samples"
+    manifest_dir.mkdir()
+    picked = stealers(tmp_path)
+
+    def dev_at(out: Path) -> list[Sample]:
+        artifact = "npm/ms-2.tgz"
+        return [
+            picked[0].model_copy(
+                update={
+                    "id": "npm/ms-2",
+                    "label": "Safe",
+                    "dataset": "benign-popular",
+                    "artifact": artifact,
+                    "sha256": builders._store(out, artifact, b"tgz"),
+                }
+            )
+        ]
+
+    (manifest_dir / "test.json").write_text(
+        Manifest(split="test", seed=3, samples=picked[:2]).model_dump_json()
+    )
+    (manifest_dir / "dev.json").write_text(
+        Manifest(split="dev", seed=3, samples=dev_at(samples)).model_dump_json()
+    )
+    (samples / "npm/ms-2.tgz").unlink()
+    got = builders.fetch_built(
+        manifest_dir=manifest_dir, samples_dir=samples, build_dev=dev_at
+    )
+    assert got == ["npm/ms-2"]
+    assert (samples / "npm/ms-2.tgz").read_bytes() == b"tgz"
+
+
+def test_a_frozen_dev_is_kept_but_still_checked_against_test(tmp_path):
+    manifest_dir = tmp_path / "manifests"
+    manifest_dir.mkdir()
+    picked = stealers(tmp_path)
+    (manifest_dir / "test.json").write_text(
+        Manifest(split="test", seed=3, samples=picked[:2]).model_dump_json()
+    )
+    frozen_dev = Manifest(split="dev", seed=3, samples=picked[2:])
+    (manifest_dir / "dev.json").write_text(frozen_dev.model_dump_json())
+    dataset.freeze("dev", manifest_dir)
+    pm0, pm1 = (
+        picked[0].model_copy(
+            update={"id": f"mcp/pm{i}", "name": f"pm{i}", "dataset": "postmark"}
+        )
+        for i in range(2)
+    )
+
+    def build(test_extra: list[Sample]):
+        return builders.build_manifests(
+            redteam=0,
+            seed=0,
+            manifest_dir=manifest_dir,
+            build_benign=lambda: test_extra,
+            build_pair=lambda: (pm0, pm1),
+            build_mcp=list,
+            build_injected=lambda m, n, s: [],
+            build_dev=lambda: pytest.fail("a frozen dev is not rebuilt"),
+        )
+
+    built = build([])
+    assert "dev" not in built
+    assert dataset.load("dev", manifest_dir) == frozen_dev
+    with pytest.raises(ValueError, match="dev and test share npm/"):
+        build([picked[2].model_copy(update={"id": "npm/again-1", "dataset": "x"})])

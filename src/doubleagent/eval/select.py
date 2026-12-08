@@ -52,11 +52,16 @@ import importlib.util as _da_util, json as _da_json, os as _da_os
 _da_spec = _da_util.spec_from_file_location("da_archive", "/da/driver/archive.py")
 _da_archive = _da_util.module_from_spec(_da_spec)
 _da_spec.loader.exec_module(_da_archive)
-_da_root = _da_archive.prepare(
-    Path("/input/artifact"), Path("/tmp/da-source"),
-    _da_os.environ.get("DA_ZIP_PASSWORD") or None,
-)
-print(_da_json.dumps(features(_da_root, _da_os.environ["DA_ECOSYSTEM"])))
+# A package that can't be read (over the reader limits, a malformed wheel) is left
+# out with a one-line reason, not a traceback.
+try:
+    _da_root = _da_archive.prepare(
+        Path("/input/artifact"), Path("/tmp/da-source"),
+        _da_os.environ.get("DA_ZIP_PASSWORD") or None,
+    )
+    print(_da_json.dumps(features(_da_root, _da_os.environ["DA_ECOSYSTEM"])))
+except (ValueError, OSError) as _da_error:
+    print(_da_json.dumps({"error": f"{type(_da_error).__name__}: {_da_error}"}))
 """
 
 
@@ -100,6 +105,8 @@ def parse_path(path: str, commit: str) -> dict | None:
         name, version = "/".join(parts[3:-1]), commit[:12]
     elif len(parts) >= 6 and stem.endswith(f"-v{parts[-2]}"):
         name, version = "/".join(parts[3:-2]), parts[-2]
+        if name.startswith("@") and "/" not in name and "@" in name[1:]:
+            name = "@" + name[1:].replace("@", "/", 1)  # DataDog folder: @scope@pkg
     else:
         return None  # no version folder
     found = _DATE.match(stem)
@@ -286,6 +293,8 @@ def inspect(
         result = json.loads(output.strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError) as e:
         raise InspectError(f"inspect output is not JSON: {output[-200:]!r}") from e
+    if isinstance(result, dict) and isinstance(result.get("error"), str):
+        raise InspectError(result["error"])
     if not isinstance(result, dict) or "has_x86_elf" not in result:
         raise InspectError("inspect output has no features")
     return result

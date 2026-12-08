@@ -42,6 +42,8 @@ markers = [
 [tool.ruff]
 target-version = "py314"
 extend-exclude = ["runs", "lib", "data"]
+# The sandbox image runs these on its own Python 3.12: keep their syntax to it.
+per-file-target-version = { "src/doubleagent/sandbox/image/**/*.py" = "py312" }
 
 [tool.ruff.lint.isort]
 known-first-party = ["doubleagent"]

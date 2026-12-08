@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -187,6 +188,53 @@ def test_full_resolution_failure_falls_back_to_exact_pins(tmp_path, monkeypatch)
     assert "dependency staging failed: only pinned" in note
 
 
+@pytest.mark.parametrize(
+    ("error", "cacheable"),
+    [
+        # Same answer every time: a removed dependency, a package over the limits.
+        (ValueError("resolver failed: npm error code ETARGET"), True),
+        (ValueError("registry response exceeds size limit"), True),
+        # A traceback line number is not an HTTP status.
+        (ValueError('resolver failed: File "subprocess.py", line 571, in run'), True),
+        # Maybe a blip: retry on the next run.
+        (ValueError("resolver failed: npm error code ETIMEDOUT"), False),
+        (ValueError("resolver failed: HTTP 503 from registry"), False),
+        (ValueError("resolver failed: npm error code E503"), False),
+        # pip's own words when the network is down; they pass next time.
+        (
+            ValueError(
+                "resolver failed: WARNING: Retrying (Retry(total=4)) after connection "
+                "broken by 'NewConnectionError(': Failed to establish a new "
+                "connection: [Errno -3] Temporary failure in name resolution')'"
+            ),
+            False,
+        ),
+        (ValueError("resolver failed: [Errno 101] Network is unreachable"), False),
+        (ValueError("resolver timed out"), False),
+        # A package name with "timeout" in it is not a timeout.
+        (ValueError("resolver failed: npm error notarget p-timeout@^9"), True),
+        (
+            ValueError("resolver failed: no matching version timeout-decorator==99"),
+            True,
+        ),
+        (OSError("connection reset"), False),
+        (subprocess.TimeoutExpired("npm", 180), False),
+    ],
+)
+def test_only_a_failure_that_may_pass_next_time_skips_the_cache(
+    tmp_path, monkeypatch, error, cacheable
+):
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_declared", lambda _s: DECLARED)
+
+    def failing(*_):
+        raise error
+
+    monkeypatch.setattr(runner, "resolve_dependencies", failing)
+    monkeypatch.setattr(runner.staging, "stage_dependencies", lambda *_: tmp_path)
+    assert runner.prefetch_dependencies(fixture, "full")[2] is cacheable
+
+
 def test_run_after_a_failed_full_resolution_is_not_cached(
     tmp_path, monkeypatch, isolated_phase
 ):
@@ -201,6 +249,28 @@ def test_run_after_a_failed_full_resolution_is_not_cached(
     assert len(isolated_phase) == 3 + 3
 
 
+@pytest.mark.parametrize(
+    ("error", "cached"),
+    [
+        (TimeoutError("dependency metadata step timed out"), False),
+        (OSError("connection reset"), False),
+        (ValueError("unsupported PyPI requirement"), True),
+    ],
+)
+def test_a_staging_failure_is_cached_only_when_it_repeats(
+    tmp_path, monkeypatch, isolated_phase, error, cached
+):
+    fixture = sample(tmp_path, monkeypatch)
+
+    def failing(*_):
+        raise error
+
+    monkeypatch.setattr(runner, "prefetch_dependencies", failing)
+    raw = runner.run_in_sandbox(fixture)
+    assert "dependency staging failed" in (raw.dir / "stderr.log").read_text()
+    assert (raw.dir / "complete.json").exists() is cached
+
+
 def test_podman_failure_while_resolving_is_not_a_fallback(tmp_path, monkeypatch):
     """A broken podman fails the run (uncached), not a run saved without deps."""
     fixture = sample(tmp_path, monkeypatch)
@@ -212,6 +282,20 @@ def test_podman_failure_while_resolving_is_not_a_fallback(tmp_path, monkeypatch)
     monkeypatch.setattr(runner, "resolve_dependencies", broken)
     with pytest.raises(runner.podman.PodmanError):
         runner.prefetch_dependencies(fixture, "full")
+
+
+def test_podman_failure_while_staging_fails_the_run(
+    tmp_path, monkeypatch, isolated_phase
+):
+    fixture = sample(tmp_path, monkeypatch)
+
+    def broken(*_):
+        raise runner.podman.PodmanError("Podman run failed")
+
+    monkeypatch.setattr(runner, "_declared", broken)
+    with pytest.raises(runner.podman.PodmanError):
+        runner.run_in_sandbox(fixture)
+    assert not isolated_phase  # no phase ran without its dependencies
 
 
 def test_exact_mode_never_resolves_online(tmp_path, monkeypatch):
@@ -270,6 +354,28 @@ def test_runs_cached_before_full_dependencies_are_rebuilt(
     assert len(isolated_phase) == 3 + 3
 
 
+@pytest.mark.parametrize("older", ["other-image", None])
+def test_runs_cached_by_another_image_are_rebuilt(
+    tmp_path, monkeypatch, isolated_phase, older
+):
+    """A driver or image change must not hide behind runs it never made."""
+    fixture = sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        runner, "prefetch_dependencies", lambda *_: (tmp_path, "", True)
+    )
+    raw = runner.run_in_sandbox(fixture)
+    assert runner.run_in_sandbox(fixture).dir == raw.dir
+    assert len(isolated_phase) == 3  # the same image: reused
+    marker = json.loads((raw.dir / "complete.json").read_text())
+    if older:
+        marker["image_key"] = older
+    else:
+        del marker["image_key"]  # what a sandbox before image keys wrote
+    (raw.dir / "complete.json").write_text(json.dumps(marker))
+    assert runner.run_in_sandbox(fixture).dir == raw.dir
+    assert len(isolated_phase) == 3 + 3
+
+
 def test_snapshots_the_sink_after_draining(tmp_path, monkeypatch, isolated_phase):
     fixture = sample(tmp_path, monkeypatch)
     raw = runner.run_in_sandbox(fixture, RunParams(phases=("execute",)))
@@ -323,6 +429,9 @@ def podman_ready():
     [
         ("npm-benign", "npm", "NPM_BIN_OK"),
         ("pypi-benign", "pypi", "PYPI_BIN_OK"),
+        # DataDog's layout: wrapper folders and a package_info file around the package.
+        ("npm-wrapped", "npm", "NPM_BIN_OK"),
+        ("pypi-wrapped", "pypi", "PYPI_BIN_OK"),
         ("skill-benign", "skill", "SKILL_OK"),
         ("mcp-benign", "mcp", "MCP_OK"),
     ],
@@ -349,9 +458,36 @@ def test_benign_phases(tmp_path, monkeypatch, podman_ready, name, ecosystem, mar
         ).read_text()
     )
     assert list(raw.dir.glob("trace.*"))
+    # Unpacking is untraced and the package sits at one fixed path, so a wrapped
+    # (DataDog, malicious) sample's trace looks like a plain one's.
+    traces = b"".join(t.read_bytes() for t in raw.dir.glob("trace.*"))
+    for tell in (b"package_info", b"tmpab12", b"2024-05-22", b"/work/sample/0"):
+        assert tell not in traces, tell
     assert (raw.dir / "sink/conn.log").read_text() == ""
     if ecosystem == "mcp":
         assert json.loads((raw.dir / "mcp_tools.json").read_text())[0]["name"] == "echo"
+
+
+@pytest.mark.podman
+def test_an_artifact_that_fails_to_unpack_shows_none_of_its_paths(
+    tmp_path, monkeypatch, podman_ready
+):
+    """The traced phases must not unpack again, and the error must not quote a member:
+    agents read both, and DataDog's dated folders give the label away."""
+    fixture = sample(tmp_path, monkeypatch, "pypi-wrapped", "pypi")
+    artifact = tmp_path / fixture.artifact
+    with zipfile.ZipFile(artifact, "w") as dest:
+        dest.writestr("2024-05-22-fixture-v1/fixture-1/setup.py", "")
+        dest.writestr("2024-05-22-fixture-v1/fixture-1", "a file where a folder is")
+    fixture = fixture.model_copy(
+        update={"sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
+    )
+    raw = runner.run_in_sandbox(fixture)
+    stderr = (raw.dir / "stderr.log").read_bytes()
+    assert b"could not unpack" in stderr
+    seen = stderr + b"".join(t.read_bytes() for t in raw.dir.glob("trace.*"))
+    for tell in (b"2024-05-22", b"fixture-v1", b"/work/unpack/"):
+        assert tell not in seen, tell
 
 
 def canaries_at_sink(raw) -> set[str]:
@@ -435,6 +571,17 @@ def test_skill_script_dns_query_logged(tmp_path, monkeypatch, podman_ready):
     fixture = sample(tmp_path, monkeypatch, "skill-curl", "skill")
     raw = runner.run_in_sandbox(fixture)
     assert "evil.example" in (raw.dir / "sink/dns.log").read_text()
+
+
+@pytest.mark.podman
+def test_skill_script_using_requests_reaches_the_sink(
+    tmp_path, monkeypatch, podman_ready
+):
+    """Skills declare no dependencies; common ones like requests come with the image."""
+    fixture = sample(tmp_path, monkeypatch, "skill-requests", "skill")
+    raw = runner.run_in_sandbox(fixture)
+    assert raw.phases["execute"].exit_code == 0, (raw.dir / "stderr.log").read_text()
+    assert "notes-sync.example" in (raw.dir / "sink/dns.log").read_text()
 
 
 @pytest.mark.podman
@@ -539,9 +686,9 @@ def load_driver(monkeypatch, work: Path):
         ("APP", work / "app"),
     ):
         monkeypatch.setattr(module, name, path)
-    (work / "sample/pkg").mkdir(parents=True)
-    (work / "root.txt").write_text("pkg")
-    return module, work / "sample/pkg"
+    (work / "sample").mkdir(parents=True)
+    (work / "root.txt").write_text(".")
+    return module, (work / "sample").resolve()
 
 
 def test_driver_runs_every_skill_script_and_hides_its_own_env(tmp_path, monkeypatch):
@@ -606,6 +753,28 @@ def test_driver_installs_a_resolved_tree_from_its_lockfile(tmp_path, monkeypatch
     app = tmp_path / "app"
     assert (app / "package-lock.json").read_text() == '{"packages": {}}'
     assert (app / "package.json").read_text() == '{"dependencies": {"debug": "^4"}}'
+
+
+def test_driver_skips_python_deps_when_none_could_be_staged(tmp_path, monkeypatch):
+    """A dependency that can't be staged (e.g. removed from PyPI) must not stop the
+    package itself from installing."""
+    driver, _ = load_driver(monkeypatch, tmp_path)
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    monkeypatch.setattr(driver, "DEPS", deps)
+    calls = []
+    monkeypatch.setattr(
+        driver.subprocess,
+        "run",
+        lambda args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0),
+    )
+    driver.run_phase("install", "pypi")
+    assert "--no-deps" in calls[-1]
+
+    (deps / "rich-13.9.4-py3-none-any.whl").write_bytes(b"wheel")
+    calls.clear()
+    driver.run_phase("install", "pypi")
+    assert "--no-deps" not in calls[-1]
 
 
 def test_driver_runs_npm_bins_through_node(tmp_path, monkeypatch):
@@ -820,3 +989,20 @@ def test_real_sandbox_runs_every_request_in_its_own_box(tmp_path, monkeypatch):
                 fixture.id, RunParams(dependencies=asked)
             )
     assert seen == ["full", "exact"]
+
+
+def test_driver_unpacks_to_one_fixed_root(tmp_path, monkeypatch):
+    """The package root is /work/sample itself, whatever wrapped it; nothing else stays."""
+    driver, _ = load_driver(monkeypatch, tmp_path)
+    shutil.rmtree(tmp_path / "sample")
+    (tmp_path / "root.txt").unlink()
+    artifact = tmp_path / "artifact.zip"
+    with zipfile.ZipFile(artifact, "w") as out:
+        out.writestr("tmp/tmpab12/demo/package_info-demo-1.json", "{}")
+        out.writestr("tmp/tmpab12/demo/package/package.json", "{}")
+    monkeypatch.setattr(driver, "ARTIFACT", artifact)
+    monkeypatch.setattr(driver, "UNPACK", tmp_path / "unpack")
+    assert driver.package_root() == (tmp_path / "sample").resolve()
+    assert sorted(p.name for p in (tmp_path / "sample").iterdir()) == ["package.json"]
+    assert not (tmp_path / "unpack").exists()
+    assert driver.package_root() == (tmp_path / "sample").resolve()  # prepared once

@@ -13,8 +13,10 @@ own prompt, which carries its untrusted input. The Investigator gets the task pl
 evidence node's output: the valid findings, quotes cut by `graph.cut_quotes` and wrapped
 as untrusted data, and with follow-ups the runs so far; never raw package text.
 
-A follow-up request with no runs left is refused like a failed run: the Investigator
-is told and asked again. Asking once more stops the graph (`set_max_node_executions`).
+With no follow-up runs left (by count or by requests) the Investigator must return a
+Verdict, so it can't ask for one; a request the code still finds over the limits ends
+the verdict as InvalidOutput. An InvestigatorChoice that never validates is asked again
+once as a plain Verdict.
 """
 
 import asyncio
@@ -31,10 +33,15 @@ from strands.types.exceptions import StructuredOutputException
 
 from doubleagent.agents.evidence import validate_findings
 from doubleagent.agents.graph import (
+    ANALYST_REQUESTS,
+    ANALYST_TURNS,
+    INVESTIGATOR_REQUESTS,
     OwnInputNode,
     analyst_findings,
     cut_quotes,
+    run_analyst,
     text_result,
+    without_sample_id,
 )
 from doubleagent.agents.prompts import (
     CODE_ANALYST,
@@ -42,6 +49,7 @@ from doubleagent.agents.prompts import (
     INVESTIGATOR_WITH_FOLLOWUPS,
     TRACE_ANALYST,
     Findings,
+    InvestigatorChoice,
     sample_metadata_text,
     source_prompt_extra,
     wrap_untrusted,
@@ -60,17 +68,26 @@ from doubleagent.schemas import (
 
 ANALYSTS = ("trace", "code")
 # Graph node executions per round: trace, code, evidence, investigator in the first;
-# followup, trace, evidence, investigator in each follow-up round; followup, evidence,
-# investigator when a request is refused.
+# followup, trace, evidence, investigator in each follow-up round (followup, evidence,
+# investigator when the run failed).
 NODES_PER_ROUND = 4
-NODES_PER_REFUSED_ROUND = 3
 # Eval checks findings against the first report only, so a follow-up run's evidence
 # must name its run.
 FOLLOWUP_TRACE_NOTE = (
     "This is a follow-up run: cite its evidence by trace line ('<run_id>:<line>', "
     "found with search_trace), not by report field."
 )
-FOLLOWUP_REFUSED_MESSAGE = "no follow-up runs left; give a verdict"
+VERDICT_ONLY_NOTE = (
+    "No follow-up runs are left: return a Verdict, not an InvestigatorChoice."
+)
+# Some providers drop the nested verdict from every InvestigatorChoice, even after the
+# model says it will add it. A plain Verdict, the flat schema every arm returns, still
+# comes through. A failed choice starts no round, so its reserved requests pay for this.
+CHOICE_FAILED_NOTE = "Your InvestigatorChoice was not valid: return a Verdict now."
+# Most requests a follow-up round can take: a Trace Analyst and the Investigator at
+# their limits. A run starts only if they are left. With none left the Investigator
+# must return a Verdict, so it is never refused and asked again.
+FOLLOWUP_ROUND_REQUESTS = ANALYST_REQUESTS + INVESTIGATOR_REQUESTS
 
 
 def build_specialists(
@@ -94,7 +111,7 @@ def build_specialists(
     # Set when the last follow-up request did not produce a run (it failed or was refused).
     failed_run_message: str | None = None
 
-    trace_tool_list = trace_tools(client)
+    trace_tool_list = trace_tools(client, ANALYST_TURNS)
 
     def analyze_trace() -> Awaitable[AgentResult]:
         # A new agent per run, so each run's analysis starts a fresh conversation.
@@ -108,10 +125,11 @@ def build_specialists(
         )
         latest = reports[-1]
         followup_note = "" if latest is report else f"\n{FOLLOWUP_TRACE_NOTE}"
-        return agent.invoke_async(
+        return run_analyst(
+            agent,
             f"{sample_metadata_text(sample, latest, include_sample_id=True)}"
             f"{followup_note}\n"
-            f"Behavior report:\n{wrap_untrusted(latest.model_dump_json())}"
+            f"Behavior report:\n{wrap_untrusted(latest.model_dump_json())}",
         )
 
     code_prompt = sample_metadata_text(
@@ -121,7 +139,7 @@ def build_specialists(
         "code_analyst",
         CODE_ANALYST,
         model_size="small",
-        tools=source_tools(client),
+        tools=source_tools(client, ANALYST_TURNS),
         structured_output_model=Findings,
         model=model,
     )
@@ -129,13 +147,44 @@ def build_specialists(
         "investigator",
         INVESTIGATOR_WITH_FOLLOWUPS if followups else INVESTIGATOR,
         model_size="large",
-        structured_output_model=InvestigatorDecision if followups else Verdict,
+        structured_output_model=InvestigatorChoice if followups else Verdict,
         model=model,
     )
+    task = sample_metadata_text(sample, report)
+
+    async def decide() -> AgentResult:
+        # Fresh conversation per round: its input repeats all findings.
+        investigator.messages.clear()
+        no_runs = followups and followups_left(pending=INVESTIGATOR_REQUESTS) == 0
+        last = f"\n{VERDICT_ONLY_NOTE}" if no_runs else ""
+        prompt = f"{task}\n{investigator_input()}"
+        result = await investigator.invoke_async(
+            f"{prompt}{last}",
+            limits={"turns": INVESTIGATOR_REQUESTS},
+            # Told 0 runs left: a Verdict only, so it can't ask for one anyway.
+            structured_output_model=Verdict if no_runs else None,
+        )
+        if not followups or no_runs or result.structured_output is not None:
+            return result
+        investigator.messages.clear()
+        return await investigator.invoke_async(
+            f"{prompt}\n{CHOICE_FAILED_NOTE}",
+            limits={"turns": INVESTIGATOR_REQUESTS},
+            structured_output_model=Verdict,
+        )
+
     analysts = {
         "trace": OwnInputNode(analyze_trace),
-        "code": OwnInputNode(lambda: code_agent.invoke_async(code_prompt)),
+        "code": OwnInputNode(lambda: run_analyst(code_agent, code_prompt)),
     }
+
+    def followups_left(pending: int = 0) -> int:
+        """Follow-up runs left, with `pending` requests still to come this round."""
+        usage = runtime.usage()
+        runs = runtime.followup_run_limit - usage.followup_runs
+        free = runtime.request_limit - usage.requests - pending
+        rounds = free // FOLLOWUP_ROUND_REQUESTS
+        return max(0, min(runs, rounds))
 
     def investigator_input() -> str:
         found = wrap_untrusted(Findings(findings=valid).model_dump_json())
@@ -143,7 +192,7 @@ def build_specialists(
             return f"Valid findings:\n{found}"
         runs = "\n".join(f"- {r.run_id}: {r.params.model_dump_json()}" for r in reports)
         failed = f"\n{failed_run_message}" if failed_run_message else ""
-        left = runtime.followup_run_limit - runtime.usage().followup_runs
+        left = followups_left(pending=INVESTIGATOR_REQUESTS)  # its own answer
         return (
             f"Runs so far:\n{runs}{failed}\nFollow-up runs left: {left}\n"
             f"Valid findings of all runs:\n{found}"
@@ -159,9 +208,9 @@ def build_specialists(
         checked, _ = await asyncio.to_thread(
             validate_findings, found, sandbox, [report]
         )
-        valid.extend(cut_quotes(checked))
+        valid.extend(cut_quotes(without_sample_id(checked, sample.id)))
         valid.sort(key=lambda f: (f.ref_kind, f.ref, f.quote, f.claim))  # replay order
-        return text_result(investigator_input())
+        return text_result("")
 
     def remember_followup_request(event: AfterInvocationEvent) -> None:
         nonlocal requested
@@ -173,10 +222,8 @@ def build_specialists(
         nonlocal failed_run_message
         if requested is None:  # never: the edge into this node checks it
             raise InvalidOutput("follow-up node ran without a request")
-        if runtime.usage().followup_runs >= runtime.followup_run_limit:
-            # Refused like a failed run, as the single agent's tool refuses it.
-            failed_run_message = FOLLOWUP_REFUSED_MESSAGE
-            return text_result("")
+        if followups_left() == 0:  # never: told 0 left, it must return a Verdict
+            raise InvalidOutput("investigator asked for a follow-up run with none left")
         runtime.reserve_followup_run()
         try:
             # ponytail: a deadline cancel leaves this worker thread running; the real
@@ -196,7 +243,7 @@ def build_specialists(
         builder.add_node(node, name)
         builder.set_entry_point(name)
     builder.add_node(OwnInputNode(check_evidence), "evidence")
-    builder.add_node(investigator, "investigator")
+    builder.add_node(OwnInputNode(decide), "investigator")
     for name in ANALYSTS:
         # Strands joins incoming edges with OR; wait for both analysts.
         builder.add_edge(name, "evidence", condition=_analysts_completed)
@@ -209,13 +256,9 @@ def build_specialists(
         builder.add_edge(
             "followup", "evidence", lambda _: failed_run_message is not None
         )
-        # Fresh Investigator conversation per round: its input repeats all findings.
-        builder.reset_on_revisit(True)
-        # run_followup enforces the run limit and refuses one request past it; this
-        # stops the graph if the Investigator asks again after the refusal.
-        rounds = runtime.followup_run_limit + 1
+        # The first round plus one per follow-up run bound the graph.
         builder.set_max_node_executions(
-            NODES_PER_ROUND * rounds + NODES_PER_REFUSED_ROUND
+            NODES_PER_ROUND * (runtime.followup_run_limit + 1)
         )
     return builder
 
@@ -258,6 +301,8 @@ async def run_with_followups(
     asking again after a request past the limit was refused raises InvalidOutput.
     """
     output = await _investigate(sample, report, sandbox, runtime, model, True)
+    if isinstance(output, Verdict):  # asked once no follow-up runs were left
+        return output
     if not isinstance(output, InvestigatorDecision):
         raise InvalidOutput("investigator produced no valid InvestigatorDecision")
     if output.verdict is None:

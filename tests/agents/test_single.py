@@ -99,3 +99,16 @@ def test_single_live(sample_dir: str):
     report = sandbox.run_sample(sample.id, RunParams())
     verdict = asyncio.run(run_single_agent(sample, report, sandbox, Runtime()))
     assert verdict.label in ("Safe", "Malicious")
+
+
+def test_single_agent_is_told_to_answer_before_the_request_limit():
+    from doubleagent.agents.tools import LAST_TOOL_TURN_NOTE
+
+    search = {
+        "name": "search_trace",
+        "input": {"run_id": default_run_id("npm/npm-stealer"), "pattern": "open"},
+    }
+    runtime = Runtime(request_limit=8)
+    model = SpyModel([search] * 6 + [{"name": "Verdict", "input": VERDICT}])
+    assert run(model, runtime).label == "Malicious"
+    assert any(LAST_TOOL_TURN_NOTE in m for m in model.messages)

@@ -93,6 +93,20 @@ def test_valid_source_quote_passes():
     assert check(f) == ([f], 0)
 
 
+def test_multi_line_source_quote_starting_at_ref_passes():
+    """Small models quote a few lines at once; indentation may differ."""
+    good = finding("source", "index.js:12", "try {\nout[creds] = fs.readFileSync(creds")
+    bad = finding("source", "index.js:12", "try {\nout[creds] = fetch(creds")
+    assert check(good, bad) == ([good], 1)
+    reversed_range = finding("source", "index.js:12-10", good.quote)
+    assert check(reversed_range) == ([], 1)
+
+
+def test_a_quote_ending_in_a_newline_passes():
+    f = finding("source", "index.js:32", "verdict Safe');\n")  # the last line
+    assert check(f) == ([f], 0)
+
+
 def test_valid_report_quotes_pass():
     valid = [
         finding("report", f"network[{DNS}]", '"dns":"collector.example"'),  # item JSON
@@ -127,3 +141,39 @@ def test_trace_of_another_run_of_the_same_sample_passes():
 def test_no_reports_means_nothing_checks():
     f = finding("source", "index.js:4", "require('fs')")
     assert validate_findings([f], SANDBOX, []) == ([], 1)
+
+
+def test_the_sandbox_cut_marker_is_not_file_text(tmp_path):
+    """read_file shows a line over 4096 chars cut with a marker; a quote may use the
+    shown part, never the marker, and can't run on past a cut line."""
+    import shutil
+
+    root = tmp_path / "fake"
+    shutil.copytree(FIXTURES, root)
+    src = root / "npm" / "npm-stealer" / "src"
+    (src / "long.js").write_text("x" * 5000 + "\nnext();\n")
+    sandbox = FakeSandbox(root)
+    report = sandbox.run_sample("npm/npm-stealer", RunParams())
+    marker = "[cut: line has 5000 chars]"
+    shown = finding("source", "long.js:1", "xxxx")
+    fake = [
+        finding("source", "long.js:1", marker),
+        finding("source", "long.js:1", f"xxxx {marker}"),
+        finding("source", "long.js:1", f"xxxx {marker}\nnext();"),
+        finding("source", "long.js:1", "xxxx\nnext();"),
+    ]
+    assert validate_findings([shown, *fake], sandbox, [report]) == ([shown], 4)
+
+
+def test_the_sample_id_is_not_evidence():
+    assert check(finding("report", "sample_id", REPORT.sample_id)) == ([], 1)
+
+
+def test_a_one_line_quote_may_sit_anywhere_in_a_range():
+    inside = finding("source", "index.js:2-6", "require('fs')")  # line 4
+    outside = finding("source", "index.js:5-9", "require('fs')")
+    reversed_range = finding("source", "index.js:6-2", "require('fs')")
+    trace = finding(
+        "trace", f"{RUN}:{UPLOAD_LINE - 2}-{UPLOAD_LINE}", "Host: collector.example"
+    )
+    assert check(inside, outside, reversed_range, trace) == ([inside, trace], 2)

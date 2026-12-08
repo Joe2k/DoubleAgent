@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from strands import Agent
 from strands.agent.agent_result import AgentResult
 from strands.telemetry import EventLoopMetrics
 from strands.types.content import ContentBlock
@@ -11,6 +12,14 @@ from strands.types.content import ContentBlock
 from doubleagent.agents.prompts import Findings
 from doubleagent.runtime import InvalidOutput
 from doubleagent.schemas import Finding
+
+# Model calls in which an analyst's tool calls run; it answers on the next one.
+ANALYST_TURNS = 6
+# An analyst's hard request limit: its tool turns, a refused tool call, its answer,
+# Strands forcing a missed structured output, and one retry after a failed validation.
+ANALYST_REQUESTS = ANALYST_TURNS + 4
+# The Investigator's: an answer, a forced structured output, one retry.
+INVESTIGATOR_REQUESTS = 3
 
 # Quotes are package text; the Investigator sees at most this much of each. A prefix of
 # a valid quote is still valid.
@@ -39,6 +48,12 @@ class OwnInputNode:
         yield {"result": await self.invoke_async()}
 
 
+def run_analyst(agent: Agent, prompt: str) -> Awaitable[AgentResult]:
+    """Run an analyst built with tools limited to ANALYST_TURNS; past its request
+    bound it stops without Findings (InvalidOutput downstream)."""
+    return agent.invoke_async(prompt, limits={"turns": ANALYST_REQUESTS})
+
+
 def text_result(text: str) -> AgentResult:
     """An AgentResult whose str() (what the Graph passes downstream) is `text`."""
     content: list[ContentBlock] = [{"text": text}] if text else []
@@ -55,6 +70,20 @@ def analyst_findings(result: AgentResult | None) -> list[Finding]:
     if not isinstance(output, Findings):
         raise InvalidOutput("analyst produced no valid Findings")
     return output.findings
+
+
+def without_sample_id(findings: list[Finding], sample_id: str) -> list[Finding]:
+    """Findings with the sample id replaced in every field: analysts get the id for
+    their tools, and it may name the label, so the Investigator never sees it."""
+    return [
+        f.model_copy(
+            update={
+                field: getattr(f, field).replace(sample_id, "<sample>")
+                for field in ("claim", "ref", "quote")
+            }
+        )
+        for f in findings
+    ]
 
 
 def cut_quotes(findings: list[Finding]) -> list[Finding]:

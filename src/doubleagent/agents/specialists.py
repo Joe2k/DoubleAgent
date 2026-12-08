@@ -15,7 +15,8 @@ as untrusted data, and with follow-ups the runs so far; never raw package text.
 
 With no follow-up runs left (by count or by requests) the Investigator must return a
 Verdict, so it can't ask for one; a request the code still finds over the limits ends
-the verdict as InvalidOutput.
+the verdict as InvalidOutput. An InvestigatorChoice that never validates is asked again
+once as a plain Verdict.
 """
 
 import asyncio
@@ -79,6 +80,10 @@ FOLLOWUP_TRACE_NOTE = (
 VERDICT_ONLY_NOTE = (
     "No follow-up runs are left: return a Verdict, not an InvestigatorChoice."
 )
+# Some providers drop the nested verdict from every InvestigatorChoice, even after the
+# model says it will add it. A plain Verdict, the flat schema every arm returns, still
+# comes through. A failed choice starts no round, so its reserved requests pay for this.
+CHOICE_FAILED_NOTE = "Your InvestigatorChoice was not valid: return a Verdict now."
 # Most requests a follow-up round can take: a Trace Analyst and the Investigator at
 # their limits. A run starts only if they are left. With none left the Investigator
 # must return a Verdict, so it is never refused and asked again.
@@ -152,11 +157,20 @@ def build_specialists(
         investigator.messages.clear()
         no_runs = followups and followups_left(pending=INVESTIGATOR_REQUESTS) == 0
         last = f"\n{VERDICT_ONLY_NOTE}" if no_runs else ""
-        return await investigator.invoke_async(
-            f"{task}\n{investigator_input()}{last}",
+        prompt = f"{task}\n{investigator_input()}"
+        result = await investigator.invoke_async(
+            f"{prompt}{last}",
             limits={"turns": INVESTIGATOR_REQUESTS},
             # Told 0 runs left: a Verdict only, so it can't ask for one anyway.
             structured_output_model=Verdict if no_runs else None,
+        )
+        if not followups or no_runs or result.structured_output is not None:
+            return result
+        investigator.messages.clear()
+        return await investigator.invoke_async(
+            f"{prompt}\n{CHOICE_FAILED_NOTE}",
+            limits={"turns": INVESTIGATOR_REQUESTS},
+            structured_output_model=Verdict,
         )
 
     analysts = {

@@ -249,10 +249,24 @@ def test_a_reason_alone_is_retried_with_a_clear_message():
     assert run(model, Runtime()).label == "Safe"
 
 
+def test_a_choice_that_never_validates_falls_back_to_a_verdict():
+    """Some providers drop the nested verdict from every InvestigatorChoice, even after
+    the model says it will add it; a plain Verdict still comes through."""
+    reason_only = {"name": "InvestigatorChoice", "input": {"reason": "r"}}
+    model = roles(
+        trace=[findings()],
+        code=[findings()],
+        inv=[reason_only] * INVESTIGATOR_REQUESTS + [FINAL_SAFE],
+    )
+    assert run(model, Runtime()).label == "Safe"
+    fallback = model.calls[INVESTIGATOR_WITH_FOLLOWUPS][-1]
+    assert specialists.CHOICE_FAILED_NOTE in str(fallback)
+
+
 def test_an_investigator_that_never_decides_stops_quickly():
     bad = {"name": "InvestigatorChoice", "input": {"reason": "r"}}
     model = roles(trace=[findings()], code=[findings()], inv=[bad] * 20)
     runtime = Runtime()
     with pytest.raises(InvalidOutput):
         run(model, runtime)
-    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) <= 3
+    assert len(model.calls[INVESTIGATOR_WITH_FOLLOWUPS]) <= 2 * INVESTIGATOR_REQUESTS

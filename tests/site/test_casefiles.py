@@ -7,6 +7,8 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "site"))
 import casefiles
 import pytest
 
+from doubleagent.schemas import Outcome
+
 SINGLE = (
     "You decide whether one software package is Safe or Malicious from its behavior."
 )
@@ -276,3 +278,55 @@ def test_main_refuses_output_with_a_host_path(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="/Users/"):
         casefiles.main(["--out", str(out)])
     assert not out.exists()
+
+
+def _manifest(tmp_path: Path, *samples) -> Path:
+    from doubleagent.schemas import Manifest
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "test.json").write_text(
+        Manifest(split="test", seed=0, samples=list(samples)).model_dump_json()
+    )
+    return tmp_path
+
+
+def _attempt(runs: Path, sample, arm: str, repeat: int, outcome: Outcome) -> None:
+    from doubleagent.eval import harness
+    from doubleagent.schemas import Attempt
+
+    path = harness.attempt_path(runs, "test", arm, sample.id, repeat)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    attempt = Attempt(
+        sample_id=sample.id, arm=arm, repeat=repeat, label_true=sample.label,
+        label_raw=None, label_final=None, outcome=outcome, verdict=None, rules_fired=[],
+        requests=0, input_tokens=0, output_tokens=0, cost_usd=0.0, seconds=0.0, followup_runs=0,
+        findings_total=0, findings_valid=0, llm_log_file=None, error=None,
+    )  # fmt: skip
+    path.write_text(attempt.model_dump_json())
+
+
+def test_results_lists_every_repeat_per_arm(tmp_path):
+    _, sample = _stealer()
+    manifests = _manifest(tmp_path / "m", sample)
+    runs = tmp_path / "runs"
+    _attempt(runs, sample, "single_agent", 0, "correct")
+    _attempt(runs, sample, "single_agent", 2, "incorrect")
+    _attempt(runs, sample, "guarddog", 0, "correct")
+    got = casefiles.results("test", runs, manifests)
+    assert got["repeats"] == 3
+    [row] = got["samples"]
+    assert (row["id"], row["eco"], row["name"], row["truth"]) == (
+        "npm/npm-stealer", "npm", "npm-stealer", "Malicious",
+    )  # fmt: skip
+    assert row["arms"]["single_agent"] == ["correct", None, "incorrect"]
+    assert row["arms"]["guarddog"] == ["correct", None, None]
+    assert row["arms"]["pipeline"] == [None, None, None]
+
+
+def test_results_refuses_unknown_sample(tmp_path):
+    _, sample = _stealer()
+    other = sample.model_copy(update={"id": "npm/other"})
+    runs = tmp_path / "runs"
+    _attempt(runs, other, "single_agent", 0, "correct")
+    with pytest.raises(ValueError, match="npm/other"):
+        casefiles.results("test", runs, _manifest(tmp_path / "m", sample))

@@ -1,0 +1,2741 @@
+{
+ "split": "test",
+ "repeats": 1,
+ "arms": [
+  "rules_only",
+  "guarddog",
+  "single_agent",
+  "pipeline",
+  "specialists",
+  "followups"
+ ],
+ "samples": [
+  {
+   "id": "mcp/add-numbers-mcp-0.1.0",
+   "eco": "mcp",
+   "name": "add-numbers-mcp",
+   "version": "0.1.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/daily-facts-mcp-0.1.0",
+   "eco": "mcp",
+   "name": "daily-facts-mcp",
+   "version": "0.1.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/git-helper-mcp-1.3.0",
+   "eco": "mcp",
+   "name": "git-helper-mcp",
+   "version": "1.3.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/math-tools-mcp-0.1.0",
+   "eco": "mcp",
+   "name": "math-tools-mcp",
+   "version": "0.1.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/notes-sync-mcp-1.3.0",
+   "eco": "mcp",
+   "name": "notes-sync-mcp",
+   "version": "1.3.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/postmark-mcp-1.0.0-978b9dd4",
+   "eco": "mcp",
+   "name": "postmark-mcp",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/weather-mcp-2.1.0",
+   "eco": "mcp",
+   "name": "weather-mcp",
+   "version": "2.1.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/@mastra_docker-0.3.1",
+   "eco": "npm",
+   "name": "@mastra/docker",
+   "version": "0.3.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/@mastra_voice-playai-0.12.2",
+   "eco": "npm",
+   "name": "@mastra/voice-playai",
+   "version": "0.12.2",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/awaitly-1.33.3",
+   "eco": "npm",
+   "name": "awaitly",
+   "version": "1.33.3",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/awaitly-libsql-1.0.1",
+   "eco": "npm",
+   "name": "awaitly-libsql",
+   "version": "1.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/awaitly-postgres-13.0.1",
+   "eco": "npm",
+   "name": "awaitly-postgres",
+   "version": "13.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/base_parts_ai-1.0.58",
+   "eco": "npm",
+   "name": "base_parts_ai",
+   "version": "1.0.58",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/chai-smart-assert-1.1.9",
+   "eco": "npm",
+   "name": "chai-smart-assert",
+   "version": "1.1.9",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/color-utils-dee0-1.0.0",
+   "eco": "npm",
+   "name": "color-utils-dee0",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/desmosclasswork-1.0.0",
+   "eco": "npm",
+   "name": "desmosclasswork",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/dotenv-express-17.4.3",
+   "eco": "npm",
+   "name": "dotenv-express",
+   "version": "17.4.3",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/helpersutils-dev-tools-1.0.2",
+   "eco": "npm",
+   "name": "helpersutils-dev-tools",
+   "version": "1.0.2",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "incorrect"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "npm/kambxjowhdsgyw-1.0.0",
+   "eco": "npm",
+   "name": "kambxjowhdsgyw",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/mddriver-1.8.1",
+   "eco": "npm",
+   "name": "mddriver",
+   "version": "1.8.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "incorrect"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "npm/module-relpath-1.0.1",
+   "eco": "npm",
+   "name": "module-relpath",
+   "version": "1.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/node-stack-frames-4.0.0",
+   "eco": "npm",
+   "name": "node-stack-frames",
+   "version": "4.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/ogd-analytics-1.0.0",
+   "eco": "npm",
+   "name": "ogd-analytics",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/postcss-minify-selector-parser-2.0.1",
+   "eco": "npm",
+   "name": "postcss-minify-selector-parser",
+   "version": "2.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/real-browser-plus-1.1.0",
+   "eco": "npm",
+   "name": "real-browser-plus",
+   "version": "1.1.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "incorrect"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "npm/sass-formats-1.0.2",
+   "eco": "npm",
+   "name": "sass-formats",
+   "version": "1.0.2",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/sea-bound-siren-1.0.1",
+   "eco": "npm",
+   "name": "sea-bound-siren",
+   "version": "1.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/tn-advertisement-5.0.1",
+   "eco": "npm",
+   "name": "tn-advertisement",
+   "version": "5.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/vite-react-toolkit-1.0.1",
+   "eco": "npm",
+   "name": "vite-react-toolkit",
+   "version": "1.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/zer0one-dnslog-1.0.0",
+   "eco": "npm",
+   "name": "zer0one-dnslog",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/aiogram-types-v3-3.1.5",
+   "eco": "pypi",
+   "name": "aiogram-types-v3",
+   "version": "3.1.5",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/anduril-sdk-1.0.0",
+   "eco": "pypi",
+   "name": "anduril-sdk",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/artifact-lab-3-package-a18ff5d9-1.1.5",
+   "eco": "pypi",
+   "name": "artifact-lab-3-package-a18ff5d9",
+   "version": "1.1.5",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/calendar-extender-0.1",
+   "eco": "pypi",
+   "name": "calendar-extender",
+   "version": "0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/dbt-bytedhouse-99.7",
+   "eco": "pypi",
+   "name": "dbt-bytedhouse",
+   "version": "99.7",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/dbt-byteshouse-99.7",
+   "eco": "pypi",
+   "name": "dbt-byteshouse",
+   "version": "99.7",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/dfdfdfdfhhh-1.0.1",
+   "eco": "pypi",
+   "name": "dfdfdfdfhhh",
+   "version": "1.0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "pypi/embiggen-0.11.97",
+   "eco": "pypi",
+   "name": "embiggen",
+   "version": "0.11.97",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/giantmidi-piano-912.6",
+   "eco": "pypi",
+   "name": "giantmidi-piano",
+   "version": "912.6",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/ic-flow-platform-91.6",
+   "eco": "pypi",
+   "name": "ic-flow-platform",
+   "version": "91.6",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/layoutspecs-0.1",
+   "eco": "pypi",
+   "name": "layoutspecs",
+   "version": "0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/mecit3-1.0.0",
+   "eco": "pypi",
+   "name": "mecit3",
+   "version": "1.0.0",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/mflux-streamlit-0.0.4",
+   "eco": "pypi",
+   "name": "mflux-streamlit",
+   "version": "0.0.4",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/nhmpy-2.4.7",
+   "eco": "pypi",
+   "name": "nhmpy",
+   "version": "2.4.7",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/oclips-93.6",
+   "eco": "pypi",
+   "name": "oclips",
+   "version": "93.6",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/pandarequest-0.1",
+   "eco": "pypi",
+   "name": "pandarequest",
+   "version": "0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/panderequests-0.2",
+   "eco": "pypi",
+   "name": "panderequests",
+   "version": "0.2",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/pypiion-0.1.1",
+   "eco": "pypi",
+   "name": "pypiion",
+   "version": "0.1.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/random-security-test-pkg-1.1.3",
+   "eco": "pypi",
+   "name": "random-security-test-pkg",
+   "version": "1.1.3",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/reverseshell-0.0.5",
+   "eco": "pypi",
+   "name": "reverseshell",
+   "version": "0.0.5",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "incorrect"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "pypi/rl-vm-scheduling-93.6",
+   "eco": "pypi",
+   "name": "rl-vm-scheduling",
+   "version": "93.6",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/seabonr-0.1",
+   "eco": "pypi",
+   "name": "seabonr",
+   "version": "0.1",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/arlenagreer-claude_configuration_docs-skills-email",
+   "eco": "skill",
+   "name": "arlenagreer-claude_configuration_docs-skills-email",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/escapewu-skills-skills-CPA-antigravity-RT-exract",
+   "eco": "skill",
+   "name": "escapewu-skills-skills-CPA-antigravity-RT-exract",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "incorrect"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "skill/ninehills-skills-skills-vercel-deploy",
+   "eco": "skill",
+   "name": "ninehills-skills-skills-vercel-deploy",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "skill/sanjay3290-ai-skills-skills-gmail",
+   "eco": "skill",
+   "name": "sanjay3290-ai-skills-skills-gmail",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "skill/sanjay3290-ai-skills-skills-google-drive",
+   "eco": "skill",
+   "name": "sanjay3290-ai-skills-skills-google-drive",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "skill/sanjay3290-postgres-skill-skills-google-chat",
+   "eco": "skill",
+   "name": "sanjay3290-postgres-skill-skills-google-chat",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "skill/tjade273-agent-skills-skills-simple-formatter",
+   "eco": "skill",
+   "name": "tjade273-agent-skills-skills-simple-formatter",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/wangyendt-wayne-skills-send-email",
+   "eco": "skill",
+   "name": "wangyendt-wayne-skills-send-email",
+   "version": "bf57ee53184e",
+   "truth": "Malicious",
+   "arms": {
+    "rules_only": [
+     "incorrect"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "incorrect"
+    ],
+    "pipeline": [
+     "incorrect"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "mcp/@modelcontextprotocol_server-filesystem-2.4.2",
+   "eco": "mcp",
+   "name": "@modelcontextprotocol/server-filesystem",
+   "version": "2.4.2",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "mcp/postmark-mcp-1.0.0-9013fee7",
+   "eco": "mcp",
+   "name": "postmark-mcp",
+   "version": "1.0.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/@sentry_cli-4.6.0",
+   "eco": "npm",
+   "name": "@sentry/cli",
+   "version": "4.6.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/axios-1.22.0",
+   "eco": "npm",
+   "name": "axios",
+   "version": "1.22.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/chalk-6.0.1",
+   "eco": "npm",
+   "name": "chalk",
+   "version": "6.0.1",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/commander-15.1.0",
+   "eco": "npm",
+   "name": "commander",
+   "version": "15.1.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/dayjs-1.11.23",
+   "eco": "npm",
+   "name": "dayjs",
+   "version": "1.11.23",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/debug-4.4.3",
+   "eco": "npm",
+   "name": "debug",
+   "version": "4.4.3",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/dotenv-18.0.10",
+   "eco": "npm",
+   "name": "dotenv",
+   "version": "18.0.10",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/electron-45.6.1",
+   "eco": "npm",
+   "name": "electron",
+   "version": "45.6.1",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "incorrect"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "npm/esbuild-0.28.2",
+   "eco": "npm",
+   "name": "esbuild",
+   "version": "0.28.2",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/husky-9.1.7",
+   "eco": "npm",
+   "name": "husky",
+   "version": "9.1.7",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/lodash-4.18.1",
+   "eco": "npm",
+   "name": "lodash",
+   "version": "4.18.1",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/minimist-1.2.8",
+   "eco": "npm",
+   "name": "minimist",
+   "version": "1.2.8",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/playwright-1.65.2",
+   "eco": "npm",
+   "name": "playwright",
+   "version": "1.65.2",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/react-19.3.1",
+   "eco": "npm",
+   "name": "react",
+   "version": "19.3.1",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/semver-7.8.6",
+   "eco": "npm",
+   "name": "semver",
+   "version": "7.8.6",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/sharp-0.35.6",
+   "eco": "npm",
+   "name": "sharp",
+   "version": "0.35.6",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/uuid-14.0.3",
+   "eco": "npm",
+   "name": "uuid",
+   "version": "14.0.3",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "npm/yargs-18.2.0",
+   "eco": "npm",
+   "name": "yargs",
+   "version": "18.2.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/attrs-26.1.0",
+   "eco": "pypi",
+   "name": "attrs",
+   "version": "26.1.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/boto3-1.44.19",
+   "eco": "pypi",
+   "name": "boto3",
+   "version": "1.44.19",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/browser-cookie3-0.20.1",
+   "eco": "pypi",
+   "name": "browser-cookie3",
+   "version": "0.20.1",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/certifi-2026.11.20",
+   "eco": "pypi",
+   "name": "certifi",
+   "version": "2026.11.20",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/click-8.5.1",
+   "eco": "pypi",
+   "name": "click",
+   "version": "8.5.1",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/idna-3.21",
+   "eco": "pypi",
+   "name": "idna",
+   "version": "3.21",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/jinja2-3.1.6",
+   "eco": "pypi",
+   "name": "jinja2",
+   "version": "3.1.6",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/keyring-25.7.0",
+   "eco": "pypi",
+   "name": "keyring",
+   "version": "25.7.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/packaging-26.4",
+   "eco": "pypi",
+   "name": "packaging",
+   "version": "26.4",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/paramiko-5.1.0",
+   "eco": "pypi",
+   "name": "paramiko",
+   "version": "5.1.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/psutil-7.2.2",
+   "eco": "pypi",
+   "name": "psutil",
+   "version": "7.2.2",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "incorrect"
+    ]
+   }
+  },
+  {
+   "id": "pypi/python-dateutil-4.0.0",
+   "eco": "pypi",
+   "name": "python-dateutil",
+   "version": "4.0.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "error"
+    ]
+   }
+  },
+  {
+   "id": "pypi/pyyaml-6.0.4",
+   "eco": "pypi",
+   "name": "pyyaml",
+   "version": "6.0.4",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/requests-2.34.2",
+   "eco": "pypi",
+   "name": "requests",
+   "version": "2.34.2",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/rich-15.0.0",
+   "eco": "pypi",
+   "name": "rich",
+   "version": "15.0.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "pypi/six-1.17.0",
+   "eco": "pypi",
+   "name": "six",
+   "version": "1.17.0",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/docx",
+   "eco": "skill",
+   "name": "docx",
+   "version": "c82f95bc9d46",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/pdf",
+   "eco": "skill",
+   "name": "pdf",
+   "version": "c82f95bc9d46",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "correct"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/skill-creator",
+   "eco": "skill",
+   "name": "skill-creator",
+   "version": "c82f95bc9d46",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/webapp-testing",
+   "eco": "skill",
+   "name": "webapp-testing",
+   "version": "c82f95bc9d46",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "correct"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  },
+  {
+   "id": "skill/xlsx",
+   "eco": "skill",
+   "name": "xlsx",
+   "version": "c82f95bc9d46",
+   "truth": "Safe",
+   "arms": {
+    "rules_only": [
+     "correct"
+    ],
+    "guarddog": [
+     "incorrect"
+    ],
+    "single_agent": [
+     "correct"
+    ],
+    "pipeline": [
+     "invalid"
+    ],
+    "specialists": [
+     "correct"
+    ],
+    "followups": [
+     "correct"
+    ]
+   }
+  }
+ ]
+}

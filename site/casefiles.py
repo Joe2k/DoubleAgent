@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from doubleagent.agents.evidence import MAX_RANGE_LINES, validate_findings
-from doubleagent.eval import baselines, dataset, harness
+from doubleagent.eval import baselines, dataset, harness, metrics
 from doubleagent.sandbox import canaries, report, runner
 from doubleagent.sandbox.base import Sandbox
 from doubleagent.sandbox.real import RealSandbox
@@ -385,6 +385,41 @@ def build_all(args: argparse.Namespace) -> list[dict]:
     return cases
 
 
+def results(split: str, runs_dir: Path, manifest_dir: Path) -> dict:
+    """Every sample of a split with each arm's outcome per repeat (None when missing)."""
+    samples = {s.id: s for s in dataset.load(split, manifest_dir).samples}
+    attempts = metrics.load_attempts(split, runs_dir)
+    repeats = max((a.repeat for a in attempts), default=-1) + 1
+    outcomes = {s: {arm: [None] * repeats for arm in ARMS} for s in samples}
+    for a in attempts:
+        if a.sample_id not in outcomes:
+            raise ValueError(
+                f"attempt for {a.sample_id} is not in the {split} manifest"
+            )
+        outcomes[a.sample_id][a.arm][a.repeat] = a.outcome
+    rows = [
+        {
+            "id": s.id,
+            "eco": s.ecosystem,
+            "name": s.name,
+            "version": s.version,
+            "truth": s.label,
+            "arms": outcomes[s.id],
+        }
+        for s in samples.values()
+    ]
+    order = sorted(rows, key=lambda r: (r["truth"] != "Malicious", r["eco"], r["name"]))
+    return {"split": split, "repeats": repeats, "arms": ARMS, "samples": order}
+
+
+def _write(data: dict, out: Path) -> None:
+    text = json.dumps(data, indent=1, ensure_ascii=False)
+    if found := leaks(text, os.environ.get("OPENROUTER_API_KEY")):
+        raise SystemExit(f"refusing to write {out}: found {', '.join(found)}")
+    out.write_text(text + "\n")
+    print(f"wrote {out} ({len(text) // 1024} KiB)")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -394,12 +429,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--out", type=Path, default=Path(__file__).with_name("cases.json")
     )
+    parser.add_argument(
+        "--results-runs",
+        type=Path,
+        help="write only results.json from runs/test/ attempts here",
+    )
     args = parser.parse_args(argv)
-    text = json.dumps({"cases": build_all(args)}, indent=1, ensure_ascii=False)
-    if found := leaks(text, os.environ.get("OPENROUTER_API_KEY")):
-        raise SystemExit(f"refusing to write {args.out}: found {', '.join(found)}")
-    args.out.write_text(text + "\n")
-    print(f"wrote {args.out} ({len(text) // 1024} KiB)")
+    if args.results_runs:
+        data = results("test", args.results_runs, args.manifest_dir)
+        _write(data, args.out.with_name("results.json"))
+    else:
+        _write({"cases": build_all(args)}, args.out)
 
 
 if __name__ == "__main__":

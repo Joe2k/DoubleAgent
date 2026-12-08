@@ -274,6 +274,23 @@ def test_budget_guard_stops_before_overspend(tmp_path):
     assert "$1.00 spent on 1 of 3 LLM attempts" in str(stop.value)
 
 
+def test_budget_counts_only_attempts_this_run_makes(tmp_path):
+    """A rerun that fills in one missing attempt is not projected as a full run."""
+    run(tmp_path, ["pipeline"], {"pipeline": Answers()}, make_runtime=CostsOneDollar)
+    harness.attempt_path(tmp_path / "runs", "dev", "pipeline", BCC, 0).unlink()
+    arm = Answers()
+    attempts = run(
+        tmp_path,
+        ["pipeline"],
+        {"pipeline": arm},
+        budget_usd=1.5,
+        concurrency=1,
+        make_runtime=CostsOneDollar,
+    )
+    assert arm.calls == [BCC]
+    assert len(attempts) == len(SAMPLES)
+
+
 def test_llm_attempt_records_to_its_own_trace_file(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_RECORD_FILE", "outer.jsonl")
     seen: dict[str, tuple[bool, str | None]] = {}

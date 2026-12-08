@@ -98,7 +98,7 @@ class _FirstRun:
 @dataclass
 class _Budget:
     limit_usd: float
-    llm_attempts: int  # LLM attempts in the whole run
+    llm_attempts: int  # LLM attempts this run makes (saved ones are reused, free)
     spent_usd: float = 0.0
     finished: int = 0  # LLM attempts finished
     stop_message: str | None = None
@@ -184,6 +184,13 @@ async def run(
         for sample in manifest.samples
         for arm in arms
     ]
+    # The budget is for this invocation: saved attempts are reused for free.
+    to_make = sum(
+        arm in LLM_ARMS
+        and _saved(attempt_path(runs_dir, split, arm, sample.id, repeat), sample)
+        is None
+        for repeat, sample, arm in jobs
+    )
     plan = _Plan(
         split=split,
         runs_dir=runs_dir,
@@ -193,7 +200,7 @@ async def run(
         guarddog=guarddog,
         arm_functions=functions,
         make_runtime=make_runtime,
-        budget=_Budget(budget_usd, len(manifest.samples) * len(llm_arms) * repeats),
+        budget=_Budget(budget_usd, to_make),
     )
     slots = asyncio.Semaphore(concurrency)
 
@@ -201,7 +208,8 @@ async def run(
         async with slots:  # FIFO, so attempts start in job order
             path = attempt_path(runs_dir, split, arm, sample.id, repeat)
             attempt = _saved(path, sample)
-            if attempt is None:
+            new = attempt is None
+            if new:
                 # Once tripped, no new LLM attempt starts; the baselines are free.
                 if arm in LLM_ARMS and not plan.budget.check():
                     return None
@@ -212,7 +220,7 @@ async def run(
                         sample, arm, repeat, "error", error=f"{type(e).__name__}: {e}"
                     )
                     _write(path, attempt)
-            if arm in LLM_ARMS:
+            if arm in LLM_ARMS and new:
                 plan.budget.finished += 1
                 plan.budget.spent_usd += attempt.cost_usd
             return attempt

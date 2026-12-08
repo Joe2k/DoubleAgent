@@ -812,3 +812,26 @@ Four review rounds over the whole PR; each finding fixed with a test.
   36 attempts, no errors or invalid answers, $0.25. single_agent, specialists and
   followups got all 6 right; pipeline missed the malicious skill (no source tools),
   guarddog flagged `ms`, and rules_only missed all four malicious samples.
+
+## 2026-12-08 — Test split, round 1
+
+- All six arms on the frozen test split (101 samples: 60 malicious, 41 safe), one repeat: 606 attempts, $4.32,
+  one error (followups, python-dateutil: the model stream closed) and one invalid answer (pipeline, skill/xlsx).
+- F1 (95% interval): specialists 0.95 (0.89-0.98), single_agent 0.90 (0.83-0.94), followups 0.88 (0.81-0.93),
+  pipeline 0.68 (0.58-0.77), guarddog 0.68 (0.60-0.75), rules_only 0.06.
+- specialists vs single_agent is not significant (McNemar 7 vs 2, p=0.18). specialists beats followups (8 vs 0,
+  p=0.008): extra runs did not help here. pipeline misses half the malware (31/60). GuardDog flags 37 of 41 safe
+  samples.
+- Rounds 2 and 3 wait for more key budget; the sandbox code and images stay frozen until then.
+
+## 2026-12-08 — Case files site
+
+- `site/` is a static GitHub Pages site: four dev-split cases (ppt-creator, artifact-lab-3, snippet-lint-mcp, pptx)
+  under all six arms, stage by stage with raw inputs and outputs, and a page with every test sample's outcome per
+  arm and round.
+- `site/casefiles.py` builds `cases.json` from saved attempts, their LLM logs and the cached sandbox runs. Attempts
+  keep only counts, so it reruns the evidence check per finding and GuardDog in its offline container, and stops if
+  either disagrees with the saved attempt; on these four cases both matched. `results.json` comes from the test
+  attempts alone. Both builds refuse to write anything holding the API key, `sk-or-` or a host path.
+- The leak scan cannot flag every `/home/`: the sandbox's fake home `/home/dev` is all over traces and reports. It
+  flags `/Users/` and the exporting user's own home instead.

@@ -1,6 +1,6 @@
 {
  "split": "test",
- "repeats": 1,
+ "repeats": 3,
  "arms": [
   "rules_only",
   "guarddog",
@@ -18,21 +18,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -45,21 +57,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -72,21 +96,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -99,21 +135,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -126,21 +174,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -153,21 +213,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -180,21 +252,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -207,21 +291,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -234,21 +330,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -261,21 +369,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -288,21 +408,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -315,21 +447,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -342,21 +486,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -369,21 +525,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -396,21 +564,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -423,22 +603,34 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
-     "correct"
+     "correct",
+     "correct",
+     "incorrect"
     ]
    }
   },
@@ -450,21 +642,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -477,21 +681,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "incorrect",
      "correct"
     ],
     "pipeline": [
-     "correct"
-    ],
-    "specialists": [
+     "correct",
+     "correct",
      "incorrect"
     ],
+    "specialists": [
+     "incorrect",
+     "incorrect",
+     "correct"
+    ],
     "followups": [
+     "incorrect",
+     "correct",
      "incorrect"
     ]
    }
@@ -504,21 +720,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -531,21 +759,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ]
    }
@@ -558,21 +798,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -585,21 +837,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -612,21 +876,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -639,21 +915,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -666,21 +954,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ]
    }
@@ -693,21 +993,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
-     "incorrect"
+     "incorrect",
+     "correct",
+     "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -720,21 +1032,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -747,21 +1071,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -774,21 +1110,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "incorrect",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -801,21 +1149,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -828,21 +1188,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -855,21 +1227,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
-     "correct"
+     "correct",
+     "correct",
+     "invalid"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -882,21 +1266,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -909,21 +1305,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
-     "incorrect"
+     "incorrect",
+     "correct",
+     "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -936,21 +1344,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -963,21 +1383,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -990,21 +1422,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "incorrect",
      "correct"
     ],
     "followups": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ]
    }
@@ -1017,21 +1461,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1044,21 +1500,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1071,21 +1539,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1098,21 +1578,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1125,21 +1617,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1152,21 +1656,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1179,21 +1695,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1206,21 +1734,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1233,21 +1773,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1260,21 +1812,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1287,21 +1851,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1314,21 +1890,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1341,21 +1929,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "incorrect",
+     "correct",
      "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ]
    }
@@ -1368,21 +1968,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1395,21 +2007,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1422,21 +2046,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1449,21 +2085,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ]
    }
@@ -1476,22 +2124,34 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
-     "incorrect"
+     "incorrect",
+     "correct",
+     "correct"
     ]
    }
   },
@@ -1503,22 +2163,34 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
-     "correct"
+     "correct",
+     "correct",
+     "incorrect"
     ],
     "followups": [
-     "incorrect"
+     "incorrect",
+     "incorrect",
+     "correct"
     ]
    }
   },
@@ -1530,22 +2202,34 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
-     "incorrect"
+     "incorrect",
+     "incorrect",
+     "correct"
     ]
    }
   },
@@ -1557,21 +2241,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "correct",
+     "incorrect",
      "correct"
     ],
     "specialists": [
-     "correct"
+     "correct",
+     "correct",
+     "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "correct",
      "incorrect"
     ]
    }
@@ -1584,21 +2280,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1611,21 +2319,33 @@
    "truth": "Malicious",
    "arms": {
     "rules_only": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "pipeline": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "specialists": [
-     "correct"
+     "correct",
+     "incorrect",
+     "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "correct",
      "incorrect"
     ]
    }
@@ -1638,21 +2358,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1665,21 +2397,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
-     "correct"
+     "correct",
+     "correct",
+     "incorrect"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1692,21 +2436,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1719,21 +2475,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1746,21 +2514,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1773,21 +2553,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1800,21 +2592,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1827,21 +2631,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1854,21 +2670,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1881,21 +2709,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "incorrect",
+     "correct",
      "incorrect"
     ],
     "followups": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ]
    }
@@ -1908,21 +2748,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1935,21 +2787,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1962,21 +2826,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -1989,21 +2865,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2016,21 +2904,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2043,21 +2943,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2070,21 +2982,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2097,21 +3021,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2124,21 +3060,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2151,21 +3099,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2178,21 +3138,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2205,21 +3177,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2232,21 +3216,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2259,21 +3255,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2286,21 +3294,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2313,21 +3333,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2340,21 +3372,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2367,21 +3411,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2394,21 +3450,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2421,21 +3489,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2448,22 +3528,34 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
-     "incorrect"
+     "incorrect",
+     "correct",
+     "correct"
     ]
    }
   },
@@ -2475,22 +3567,34 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
-     "error"
+     "error",
+     "correct",
+     "correct"
     ]
    }
   },
@@ -2502,21 +3606,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2529,21 +3645,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2556,21 +3684,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2583,21 +3723,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2610,21 +3762,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2637,21 +3801,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "correct",
+     "correct",
      "correct"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2664,21 +3840,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2691,21 +3879,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
+     "correct",
+     "correct",
      "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }
@@ -2718,21 +3918,33 @@
    "truth": "Safe",
    "arms": {
     "rules_only": [
+     "correct",
+     "correct",
      "correct"
     ],
     "guarddog": [
+     "incorrect",
+     "incorrect",
      "incorrect"
     ],
     "single_agent": [
+     "correct",
+     "correct",
      "correct"
     ],
     "pipeline": [
-     "invalid"
+     "invalid",
+     "correct",
+     "correct"
     ],
     "specialists": [
+     "correct",
+     "correct",
      "correct"
     ],
     "followups": [
+     "correct",
+     "correct",
      "correct"
     ]
    }

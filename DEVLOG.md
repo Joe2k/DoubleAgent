@@ -824,6 +824,33 @@ Four review rounds over the whole PR; each finding fixed with a test.
   samples.
 - Rounds 2 and 3 wait for more key budget; the sandbox code and images stay frozen until then.
 
+## 2026-12-08 — Test split, rounds 2 and 3
+
+- Rounds 2 and 3 on the same frozen split, with the sandbox code and images unchanged: 1,212 more attempts,
+  $8.74 (all three rounds: 1,818 attempts, $13.06). Round 3 ran with 6 workers instead of 3. Failures over all
+  three rounds: the round-1 error and invalid answer, plus one invalid in round 3 (specialists, anduril-sdk: an
+  analyst returned no valid findings).
+- F1 over the three rounds (95% interval): specialists 0.94 (0.91-0.96), followups 0.91 (0.87-0.93),
+  single_agent 0.90 (0.86-0.92), pipeline 0.69 (0.63-0.74), guarddog 0.68 (0.64-0.72), rules_only 0.06
+  (0.04-0.11).
+- Malware caught, of 180: specialists 161, followups 153, guarddog 150, single_agent 146, pipeline 94,
+  rules_only 6. False alarms, of 123 safe: guarddog 111, followups 4, specialists 3, the others 0.
+- Paired by sample and round (McNemar): specialists beats single_agent (17 vs 5, p=0.017) and followups (15 vs
+  5, p=0.041); followups vs single_agent is a tie (10 vs 8, p=0.81). Round 1 alone could not separate
+  specialists from single_agent (p=0.18); three rounds can.
+- Flip rate (samples whose label differs between rounds): specialists and followups 0.09, pipeline 0.06,
+  single_agent 0.01. The multi-agent arms score higher but change their answer more often.
+
+## 2026-12-08 — gpt-oss-safeguard-20b as the analyst model (dev)
+
+- Dev split, specialists, one round, same code and sandbox runs, only the small (analyst) model changed:
+  deepseek-v4.1-flash-1017 caught 19 of 21 malicious with 0 of 19 false alarms ($0.41); with
+  openai/gpt-oss-safeguard-20b only 3 of 40 attempts produced a verdict ($0.06): 30 errors and 7 invalid.
+- OpenRouter serves it from Amazon Bedrock and Groq; Groq stays ignored for its gpt-oss tool-call parsing. On
+  Bedrock it put its format markers into tool names (`read_file<|channel|>analysis`), which Bedrock rejects
+  (6), returned empty responses (24), or answered without the Findings tool (7), like gpt-oss-20b before.
+  DeepSeek stays pinned for both sizes.
+
 ## 2026-12-08 — Case files site
 
 - `site/` is a static GitHub Pages site: four dev-split cases (ppt-creator, artifact-lab-3, snippet-lint-mcp, pptx)

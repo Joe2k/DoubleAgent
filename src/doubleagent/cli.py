@@ -34,6 +34,22 @@ def main(argv: list[str] | None = None) -> None:
     serve.add_argument("--samples-root", type=Path, default=runner.SAMPLES)
     serve.add_argument("--runs-root", type=Path, default=runner.RUNS)
 
+    check = sub.add_parser(
+        "check", help="judge named packages live with one arm and print each verdict"
+    )
+    check.add_argument("names", nargs="+", help="names or ids, e.g. ppt-creator tqdm")
+    check.add_argument(
+        "--arm",
+        default="specialists",
+        choices=["single_agent", "pipeline", "specialists", "followups"],
+    )
+    check.add_argument("--budget", type=float, default=0.5, help="USD cap")
+    check.add_argument(
+        "--fresh",
+        action="store_true",
+        help="run the sandbox again instead of using the recorded run",
+    )
+
     evaluate = sub.add_parser("eval").add_subparsers(dest="eval_cmd", required=True)
     run = evaluate.add_parser("run", help="run arms on a split, one JSON per attempt")
     run.add_argument("--split", required=True, choices=["dev", "test", "redteam"])
@@ -106,6 +122,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "data":
         _data(parser, args)
         return
+    if args.cmd == "check":
+        _check(parser, args)
+        return
     if args.cmd == "eval" and args.eval_cmd == "report":
         _eval_report(parser, args)
         return
@@ -169,6 +188,19 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         by_outcome[a.outcome] = by_outcome.get(a.outcome, 0) + 1
     cost = sum(a.cost_usd for a in attempts)
     print(f"{len(attempts)} attempts, ${cost:.2f}: {by_outcome}")
+
+
+def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    from doubleagent import check
+
+    if os.environ.get("PYTHONHASHSEED") != "0":
+        parser.error(
+            "set PYTHONHASHSEED=0 first: PYTHONHASHSEED=0 uv run doubleagent check ..."
+        )
+    try:
+        check.run(args.names, args.arm, args.budget, args.fresh)
+    except ValueError as e:
+        parser.error(str(e))
 
 
 def _eval_report(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

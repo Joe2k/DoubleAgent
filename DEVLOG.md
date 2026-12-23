@@ -848,3 +848,19 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - In that case the Code Analyst wrote refs as `source:src/utils/swap.js:3` and the evidence check dropped all ten of
   its findings, so no code evidence reached the Investigator in round 1. Without the `source:` prefix, 9 of the 10
   pass.
+
+## 2026-12-08 — `doubleagent check`
+
+- `doubleagent check <name>...` judges named packages with one arm (`--arm`, default specialists) on a throwaway
+  manifest and runs dir, so no saved verdict is reused. The sandbox run comes from the run cache unless `--fresh`.
+- Several names run one after another, so narration lines never mix and the harness budget guard can stop
+  between packages (`--budget`); a stop still prints the verdicts that finished.
+- It narrates from the outside, without changes to the agents: a Runtime subclass adds Strands hooks to every
+  agent (start, each tool call, what it hands on), a sandbox wrapper reports each run, and the harness's
+  `validate_findings` hook reports the final check. "Evidence check: keeps N of M" counts the findings in the
+  Investigator's prompt, for specialists and followups only (pipeline has no check before its Investigator).
+- Whether a run was reused is told by its time (under 1 s), not guessed in advance: a dev sample assumed cached
+  ran fresh for 12 s.
+- Live on dev and test samples, specialists answered right each time but once, when the Investigator returned no
+  valid Verdict (the same failure the test split shows about once in 300 attempts).
+

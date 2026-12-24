@@ -119,8 +119,6 @@
         "clock_gettime64",
         "clock_nanosleep",
         "clock_nanosleep_time64",
-        "clone",
-        "clone3",
         "close",
         "close_range",
         "connect",
@@ -165,11 +163,7 @@
         "flock",
         "fork",
         "fremovexattr",
-        "fsconfig",
         "fsetxattr",
-        "fsmount",
-        "fsopen",
-        "fspick",
         "fstat",
         "fstat64",
         "fstatat64",
@@ -267,8 +261,6 @@
         "mlockall",
         "mmap",
         "mmap2",
-        "mount_setattr",
-        "move_mount",
         "mprotect",
         "mq_getsetattr",
         "mq_notify",
@@ -291,7 +283,6 @@
         "nanosleep",
         "newfstatat",
         "open",
-        "open_tree",
         "openat",
         "openat2",
         "pause",
@@ -450,7 +441,6 @@
         "truncate64",
         "ugetrlimit",
         "umask",
-        "umount",
         "uname",
         "unlink",
         "unlinkat",
@@ -1106,10 +1096,39 @@
         "keyctl",
         "add_key",
         "request_key",
-        "bpf"
+        "bpf",
+        "fsopen",
+        "fsconfig",
+        "fsmount",
+        "fspick",
+        "move_mount",
+        "open_tree",
+        "mount_setattr",
+        "umount"
       ],
       "action": "SCMP_ACT_ERRNO",
       "errnoRet": 1
+    },
+    {
+      "names": [
+        "clone"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 2114060288,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ]
+    },
+    {
+      "names": [
+        "clone3"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 38
     }
   ]
 }

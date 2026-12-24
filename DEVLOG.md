@@ -861,3 +861,8 @@ Four review rounds over the whole PR; each finding fixed with a test.
   drop rules left empty, append the block rule.
 - `tests/sandbox/test_seccomp.py` checks the default action, the blocks and strace's syscalls. The VM podman suite
   (46 tests, real strace and sink runs) passes under the new profile. Recorded eval runs stay as they are.
+- Podman's profile allows `clone` and `clone3` unconditionally and the new mount calls, so a process could make a
+  user namespace and mount inside it, past the `unshare`/`mount` blocks. The block rule now also lists `fsopen`,
+  `fsconfig`, `fsmount`, `fspick`, `move_mount`, `open_tree`, `mount_setattr` and `umount`. `clone` is allowed only
+  when none of the `CLONE_NEW*` flags are set (the same filter Docker's default profile uses). `clone3` returns
+  ENOSYS, so glibc falls back to `clone`, whose flags the filter can read.

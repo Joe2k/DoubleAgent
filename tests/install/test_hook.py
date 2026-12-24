@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 
 import pytest
 
@@ -439,12 +440,23 @@ def test_unattended_custom_registry_gives_only_a_note(monkeypatch):
     assert "uses a private registry" in result["systemMessage"]
 
 
-def test_main_keeps_stray_prints_out_of_the_json(monkeypatch, capsys):
+def test_main_keeps_stray_prints_and_child_output_out_of_the_json(monkeypatch, capfd):
     def chatty(event, check_package):
         print("stray")
+        subprocess.run(["echo", "noise"], check=True)
         return {"systemMessage": "ok"}
 
     monkeypatch.setattr(hook, "decide", chatty)
-    captured = _run_main(monkeypatch, capsys, json.dumps(_event("npm i axios")))
-    assert json.loads(captured.out) == {"systemMessage": "ok"}
+    monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_event("npm i axios"))))
+    hook.main()
+    captured = capfd.readouterr()
+    assert captured.out == '{"systemMessage": "ok"}\n'
     assert "stray" in captured.err
+    assert "noise" in captured.err
+
+
+def test_no_verdict_and_no_rule_gets_a_plain_explanation(judged, monkeypatch):
+    attempt = _attempt("Malicious").model_copy(update={"verdict": None})
+    monkeypatch.setattr(hook.check, "judge", lambda *a, **k: [attempt])
+    assert hook.check_package(SPEC).explanation == "No explanation was given."

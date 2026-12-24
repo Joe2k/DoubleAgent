@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,7 +53,7 @@ def main() -> None:
     try:
         runtime.load_env_files()
         event = json.load(sys.stdin)
-        with contextlib.redirect_stdout(sys.stderr):  # only our JSON may reach stdout
+        with stdout_sent_to_stderr():  # only our JSON may reach stdout
             result = decide(event, check_package)
     except json.JSONDecodeError:
         return
@@ -62,6 +62,21 @@ def main() -> None:
         return
     if result is not None:
         print(json.dumps(result))
+
+
+@contextlib.contextmanager
+def stdout_sent_to_stderr() -> Generator[None]:
+    """Send both Python prints and child processes' stdout to stderr."""
+    sys.stdout.flush()
+    saved_fd = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            yield
+    finally:
+        sys.stderr.flush()
+        os.dup2(saved_fd, 1)
+        os.close(saved_fd)
 
 
 def _has_terminal() -> bool:
@@ -168,8 +183,7 @@ def _target_text(target: PackageSpec | Unchecked) -> str:
         return target.text
     if target.version is None:
         return target.name
-    separator = "@" if target.ecosystem == "npm" else "=="
-    return f"{target.name}{separator}{target.version}"
+    return _spec_text(target.ecosystem, target.name, target.version)
 
 
 def _spec_text(ecosystem: str, name: str, version: str) -> str:
@@ -259,6 +273,8 @@ def _to_cached(sample: Sample, attempt: Attempt) -> cache.CachedVerdict:
 def _explain(attempt: Attempt) -> tuple[str, list[str]]:
     """The agents' words, unless a hard rule overrode their label: then the rules speak."""
     verdict = attempt.verdict
+    if verdict is None and not attempt.rules_fired:
+        return "No explanation was given.", []
     if verdict is None or (
         attempt.rules_fired and verdict.label != attempt.label_final
     ):

@@ -79,6 +79,7 @@ def seccomp_profile() -> Path:
         try:
             partial.write(content)
             partial.flush()
+            os.chmod(partial.name, 0o644)  # not secret; podman reads it inside the VM
             os.replace(partial.name, staged)
         except BaseException:
             Path(partial.name).unlink(missing_ok=True)

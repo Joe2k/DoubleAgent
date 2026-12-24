@@ -4,11 +4,11 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from doubleagent.sandbox import podman, runner
+from doubleagent.sandbox import paths, podman, runner
+from doubleagent.schemas import Sample
 
 
 @pytest.fixture
@@ -22,6 +22,7 @@ def test_seccomp_profile_is_staged_in_the_data_folder(home):
     staged = podman.seccomp_profile()
     assert staged == home / "seccomp.json"
     assert staged.read_bytes() == packaged
+    assert staged.stat().st_mode & 0o777 == 0o644
 
     staged.write_text("stale")
     assert podman.seccomp_profile().read_bytes() == packaged
@@ -96,7 +97,17 @@ def test_the_metadata_output_folder_is_in_the_scratch_dir(monkeypatch, home):
     monkeypatch.setattr(runner.podman, "ensure_sink", sink)
     monkeypatch.setattr(runner.podman, "run_container", run_container)
     monkeypatch.setattr(runner, "artifact_path", lambda sample: home)
-    sample = SimpleNamespace(ecosystem="npm", language="js", zip_password=None)
+    sample = Sample(
+        id="npm/fixture",
+        ecosystem="npm",
+        name="fixture",
+        version="1",
+        label="Safe",
+        dataset="own",
+        artifact="fixture.zip",
+        sha256="0" * 64,
+        language="js",
+    )
     with pytest.raises(StopIteration):
-        runner._declared(sample)  # ty: ignore[invalid-argument-type]
-    assert seen[0].is_relative_to(home / "tmp")
+        runner._declared(sample)
+    assert seen[0].is_relative_to(paths.scratch_dir())

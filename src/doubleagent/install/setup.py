@@ -6,8 +6,10 @@ the container cannot read the key or forge a verdict.
 """
 
 import getpass
+import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -40,6 +42,10 @@ NOT_DEDICATED = (
     "data. Set DOUBLEAGENT_HOME to a dedicated folder, for example ~/.cache/doubleagent."
 )
 
+NO_KEY = "No key entered. Run setup again and paste your OpenRouter API key."
+# A setting line the way dotenv reads it: optional `export`, spaces around `=`.
+SETTING = re.compile(r"\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=")
+
 Run = Callable[..., subprocess.CompletedProcess]
 
 
@@ -56,13 +62,16 @@ def setup(
     skip_test: bool = False,
 ) -> int:
     """Run every step in order; the first failure stops with a fix. Returns the exit code."""
+    this_system = system()
     try:
-        find_podman(system())
+        find_podman(this_system)
+        # Asked first so a typo costs seconds, not a finished image build.
+        key = choose_key(ask, replace_key)
         data = check_data_folder()
-        ensure_machine(run, data, system(), has_kvm)
-        use_machine()
+        ensure_machine(run, data, this_system, has_kvm)
+        connect_to_machine()
         build_image()
-        save_key(ask, replace_key)
+        save_settings(key)
         if not skip_test:
             check_test_package()
     except SetupError as error:
@@ -78,9 +87,34 @@ def find_podman(system: str) -> None:
     print("podman found.")
 
 
+def choose_key(ask: Callable[[str], str], replace_key: bool) -> str:
+    path = runtime.config_file()
+    saved = dotenv_values(path).get(KEY_NAME) if path.is_file() else None
+    if saved and not replace_key:
+        print("Keeping your saved OpenRouter key.")
+        return saved
+    try:
+        key = ask("OpenRouter API key: ").strip()
+    except (EOFError, KeyboardInterrupt) as error:
+        raise SetupError(NO_KEY) from error
+    if not key:
+        raise SetupError(NO_KEY)
+    if not re.fullmatch(r'[^\s"]+', key):
+        raise SetupError(
+            "The key contains spaces, quotes or line breaks. "
+            "Paste only the key, then run setup again."
+        )
+    return key
+
+
 def check_data_folder() -> Path:
     """The folder the VM shares must not expose the key, the verdicts or the repo."""
-    data = runner.data_home().resolve()
+    given = runner.data_home()
+    data = given.resolve()
+    if given != data:
+        raise SetupError(
+            f"The VM shares the real path, so set DOUBLEAGENT_HOME to the real, absolute folder {data}"
+        )
     protected = [
         Path.home().resolve(),
         runtime.config_file().resolve(),
@@ -99,19 +133,27 @@ def ensure_machine(
 ) -> None:
     if system == "Linux" and not has_kvm():
         raise SetupError(NO_KVM)
-    state = _machine_state(run)
-    if state is None:
+    info = _inspect_machine(run)
+    if info is None:
         # One volume replaces podman's default mount of the home folder.
         _podman(run, ["machine", "init", MACHINE, "--volume", f"{data}:{data}"])
         print(f"Created the {MACHINE} VM.")
-    if state != "running":
-        _podman(run, ["machine", "start", MACHINE])
-        print(f"Started the {MACHINE} VM.")
-    else:
+        _start_machine(run)
+        return
+    _require_only_data_mounted(info, data)
+    state = str(info.get("State", "")).lower()
+    if state == "running":
         print(f"The {MACHINE} VM is running.")
+    elif state == "stopped":
+        _start_machine(run)
+    else:
+        raise SetupError(
+            f"The {MACHINE} VM is {state or 'in an unknown state'}. "
+            "Wait a moment, then run setup again."
+        )
 
 
-def use_machine() -> None:
+def connect_to_machine() -> None:
     """Point podman at the VM for this run, leaving the user's own default alone."""
     os.environ["CONTAINER_CONNECTION"] = MACHINE
     os.environ["DOUBLEAGENT_ARCH"] = "host"
@@ -135,21 +177,15 @@ def build_image() -> None:
         ) from error
 
 
-def save_key(ask: Callable[[str], str], replace_key: bool) -> None:
+def save_settings(key: str) -> None:
     path = runtime.config_file()
-    saved = dotenv_values(path).get(KEY_NAME) if path.is_file() else None
-    if saved and not replace_key:
-        key = saved
-        print("Keeping your saved OpenRouter key.")
-    else:
-        key = ask("OpenRouter API key: ").strip()
-        if not key:
-            raise SetupError(
-                "No key entered. Run setup again and paste your OpenRouter API key."
-            )
     _write_config(
         path,
-        {KEY_NAME: key, "DOUBLEAGENT_ARCH": "host", "CONTAINER_CONNECTION": MACHINE},
+        {
+            KEY_NAME: f'"{key}"',
+            "DOUBLEAGENT_ARCH": "host",
+            "CONTAINER_CONNECTION": MACHINE,
+        },
     )
     print(f"Saved settings to {path}.")
 
@@ -160,17 +196,48 @@ def check_test_package() -> None:
     try:
         verdict = hook.check_package(registry.parse_spec(TEST_PACKAGE))
     except Exception as error:
-        raise SetupError(f"The test check failed: {error}") from error
+        # Provider errors can quote part of the key, so only the type is shown.
+        raise SetupError(
+            f"The test check failed ({type(error).__name__}). "
+            "Check your key and network, then run `doubleagent setup` again."
+        ) from error
     print(f"Test check: {verdict.name} {verdict.version} is {verdict.label}.")
 
 
-def _machine_state(run: Run) -> str | None:
+def _inspect_machine(run: Run) -> dict | None:
+    """The machine's info, or None when it does not exist."""
     result = run(
-        ["podman", "machine", "inspect", MACHINE, "--format", "{{.State}}"],
+        ["podman", "machine", "inspect", MACHINE], capture_output=True, text=True
+    )
+    if result.returncode == 0:
+        return json.loads(result.stdout)[0]
+    listing = run(
+        ["podman", "machine", "list", "--format", "json"],
         capture_output=True,
         text=True,
     )
-    return result.stdout.strip() if result.returncode == 0 else None
+    if listing.returncode == 0:
+        names = [item["Name"].rstrip("*") for item in json.loads(listing.stdout)]
+        if MACHINE not in names:
+            return None
+    raise SetupError(
+        f"Could not inspect the {MACHINE} VM: {result.stderr.strip() or 'no error text'}"
+    )
+
+
+def _require_only_data_mounted(info: dict, data: Path) -> None:
+    mounts = [(m["Source"], m["Target"]) for m in info.get("Mounts") or []]
+    if mounts != [(str(data), str(data))]:
+        shared = ", ".join(source for source, _ in mounts) or "none"
+        raise SetupError(
+            f"The {MACHINE} VM shares other folders ({shared}). "
+            f"Remove it with `podman machine rm {MACHINE}` and run setup again."
+        )
+
+
+def _start_machine(run: Run) -> None:
+    _podman(run, ["machine", "start", MACHINE])
+    print(f"Started the {MACHINE} VM.")
 
 
 def _podman(run: Run, args: list[str]) -> None:
@@ -185,17 +252,21 @@ def _podman(run: Run, args: list[str]) -> None:
 def _write_config(path: Path, values: dict[str, str]) -> None:
     """Replace our settings, keep other lines. Never readable by others, even briefly."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.parent.chmod(0o700)
     kept = []
     if path.is_file():
         kept = [
             line
             for line in path.read_text().splitlines()
-            if line.partition("=")[0] not in values
+            if (name := SETTING.match(line)) is None or name[1] not in values
         ]
     lines = [*kept, *(f"{name}={value}" for name, value in values.items())]
     temp = path.with_name(path.name + ".tmp")
     temp.unlink(missing_ok=True)
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as file:
-        file.write("\n".join(lines) + "\n")
-    os.replace(temp, path)
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as file:
+            file.write("\n".join(lines) + "\n")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)

@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 import subprocess
@@ -5,26 +6,52 @@ from types import SimpleNamespace
 
 import pytest
 
+from doubleagent import cli
 from doubleagent.install import cache, setup
 from doubleagent.sandbox import podman
 
+MACHINE_CMD = ["podman", "machine"]
+
 
 class FakeRun:
-    """Records each command; `machine` is None (missing), "stopped" or "running"."""
+    """Records each command. `machine` is None (missing), or the state to report.
 
-    def __init__(self, machine: str | None = "running") -> None:
+    `mounts` default to the one right mount; `fail` names a machine subcommand
+    ("init", "start", "inspect") that exits 1.
+    """
+
+    def __init__(self, data, machine="running", mounts=None, fail=None) -> None:
+        self.data = str(data)
         self.machine = machine
+        self.mounts = [(self.data, self.data)] if mounts is None else mounts
+        self.fail = fail
         self.calls: list[list[str]] = []
 
     def __call__(
         self, argv: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess:
         self.calls.append(argv)
-        if argv[:3] == ["podman", "machine", "inspect"]:
-            if self.machine is None:
-                return subprocess.CompletedProcess(argv, 125, stdout="")
-            return subprocess.CompletedProcess(argv, 0, stdout=self.machine + "\n")
+        sub = argv[2] if argv[:2] == MACHINE_CMD else ""
+        if sub == "inspect":
+            return self._inspect(argv)
+        if sub == "list":
+            names = [] if self.machine is None else [{"Name": "doubleagent*"}]
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(names))
+        if sub == self.fail:
+            raise subprocess.CalledProcessError(1, argv)
         return subprocess.CompletedProcess(argv, 0, stdout="")
+
+    def _inspect(self, argv):
+        if self.fail == "inspect":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="boom")
+        if self.machine is None:
+            return subprocess.CompletedProcess(argv, 125, stdout="", stderr="not found")
+        mounts = [{"Source": s, "Target": t} for s, t in self.mounts]
+        info = [{"State": self.machine, "Mounts": mounts}]
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(info))
+
+    def machine_commands(self) -> list[str]:
+        return [c[2] for c in self.calls if c[:2] == MACHINE_CMD]
 
 
 @pytest.fixture
@@ -48,25 +75,25 @@ def world(tmp_path, monkeypatch):
     )
 
 
-def go(run=None, **kwargs) -> int:
+def go(run, **kwargs) -> int:
     kwargs.setdefault("ask", lambda prompt: "sk-test")
     kwargs.setdefault("system", lambda: "Darwin")
     kwargs.setdefault("has_kvm", lambda: True)
-    return setup.setup(run=run or FakeRun(), **kwargs)
+    return setup.setup(run=run, **kwargs)
 
 
 def test_no_podman_prints_the_install_command_and_fails(world, monkeypatch, capsys):
     monkeypatch.setattr(setup.shutil, "which", lambda name: None)
-    assert go(system=lambda: "Darwin") == 1
+    assert go(FakeRun(world.data), system=lambda: "Darwin") == 1
     assert "brew install podman" in capsys.readouterr().out
-    assert go(system=lambda: "Linux") == 1
+    assert go(FakeRun(world.data), system=lambda: "Linux") == 1
     assert "sudo apt install podman" in capsys.readouterr().out
 
 
-def test_creates_the_dedicated_machine_sharing_one_folder(world):
-    run = FakeRun(machine=None)
+def test_creates_then_starts_the_dedicated_machine_sharing_one_folder(world):
+    run = FakeRun(world.data, machine=None)
     assert go(run) == 0
-    init = next(c for c in run.calls if c[:3] == ["podman", "machine", "init"])
+    init = next(c for c in run.calls if c[2:3] == ["init"])
     assert init == [
         "podman",
         "machine",
@@ -75,28 +102,61 @@ def test_creates_the_dedicated_machine_sharing_one_folder(world):
         "--volume",
         f"{world.data}:{world.data}",
     ]
-    assert ["podman", "machine", "start", "doubleagent"] in run.calls
+    assert run.machine_commands() == ["inspect", "list", "init", "start"]
     assert world.data.is_dir()
 
 
-def test_a_stopped_machine_is_started_not_recreated(world):
-    run = FakeRun(machine="stopped")
+@pytest.mark.parametrize("state", ["stopped", "Stopped"])
+def test_a_stopped_machine_is_started_not_recreated(world, state):
+    run = FakeRun(world.data, machine=state)
     assert go(run) == 0
-    assert ["podman", "machine", "start", "doubleagent"] in run.calls
-    assert not any(c[:3] == ["podman", "machine", "init"] for c in run.calls)
+    assert run.machine_commands() == ["inspect", "start"]
 
 
-def test_a_running_machine_is_left_alone(world):
-    run = FakeRun(machine="running")
+@pytest.mark.parametrize("state", ["running", "Running"])
+def test_a_running_machine_is_left_alone(world, state):
+    run = FakeRun(world.data, machine=state)
     assert go(run) == 0
-    assert not any(
-        c[:3] in (["podman", "machine", "start"], ["podman", "machine", "init"])
-        for c in run.calls
-    )
+    assert run.machine_commands() == ["inspect"]
+
+
+def test_a_machine_that_is_starting_asks_the_user_to_wait(world, capsys):
+    run = FakeRun(world.data, machine="starting")
+    assert go(run) == 1
+    assert "Wait a moment" in capsys.readouterr().out
+    assert run.machine_commands() == ["inspect"]
+
+
+def test_an_inspect_failure_that_is_not_a_missing_machine_is_reported(world, capsys):
+    run = FakeRun(world.data, fail="inspect")
+    assert go(run) == 1
+    assert "boom" in capsys.readouterr().out
+    assert "init" not in run.machine_commands()
+
+
+def test_a_failed_machine_creation_or_start_returns_1(world, capsys):
+    assert go(FakeRun(world.data, machine=None, fail="init")) == 1
+    assert "machine init" in capsys.readouterr().out
+    assert go(FakeRun(world.data, machine="stopped", fail="start")) == 1
+    assert "machine start" in capsys.readouterr().out
+
+
+def test_an_existing_machine_must_share_only_the_data_folder(world, capsys):
+    home = "/Users/someone"
+    default_mounts = [(home, home), ("/private", "/private")]
+    assert go(FakeRun(world.data, mounts=default_mounts)) == 1
+    out = capsys.readouterr().out
+    assert "shares other folders" in out and home in out
+    assert "podman machine rm doubleagent" in out
+    other = [("/elsewhere", "/elsewhere")]
+    assert go(FakeRun(world.data, mounts=other)) == 1
+    assert "shares other folders" in capsys.readouterr().out
+    assert go(FakeRun(world.data, mounts=[])) == 1
+    assert go(FakeRun(world.data)) == 0
 
 
 def test_without_kvm_on_linux_says_what_to_do(world, capsys):
-    run = FakeRun(machine=None)
+    run = FakeRun(world.data, machine=None)
     assert go(run, system=lambda: "Linux", has_kvm=lambda: False) == 1
     out = capsys.readouterr().out
     assert "KVM" in out and "CONTAINER_CONNECTION" in out and "container wall" in out
@@ -104,7 +164,7 @@ def test_without_kvm_on_linux_says_what_to_do(world, capsys):
 
 
 def test_the_rest_of_the_run_goes_through_the_machine(world):
-    assert go() == 0
+    assert go(FakeRun(world.data)) == 0
     assert os.environ["CONTAINER_CONNECTION"] == "doubleagent"
     assert os.environ["DOUBLEAGENT_ARCH"] == "host"
 
@@ -116,31 +176,52 @@ def test_podman_not_rootless_through_the_machine_fails_plainly(
         raise RuntimeError("This fixture requires rootless Podman")
 
     monkeypatch.setattr(setup.observed, "require_rootless_podman", refuse)
-    assert go() == 1
+    assert go(FakeRun(world.data)) == 1
     assert "rootless" in capsys.readouterr().out
 
 
-def test_a_failed_image_build_returns_1(world, monkeypatch, capsys):
+def test_a_failed_image_build_returns_1_and_saves_nothing(world, monkeypatch, capsys):
     def fail() -> None:
         raise subprocess.CalledProcessError(1, "podman")
 
     monkeypatch.setattr(podman, "build_images", fail)
-    assert go() == 1
+    assert go(FakeRun(world.data)) == 1
     assert "image" in capsys.readouterr().out
+    assert not world.config.exists()
 
 
-def test_key_is_written_with_mode_600_in_a_700_folder(world):
-    assert go() == 0
+def test_key_is_written_quoted_with_mode_600_in_a_700_folder(world):
+    assert go(FakeRun(world.data)) == 0
     assert stat.S_IMODE(world.config.stat().st_mode) == 0o600
     assert stat.S_IMODE(world.config.parent.stat().st_mode) == 0o700
     lines = world.config.read_text().splitlines()
-    assert "OPENROUTER_API_KEY=sk-test" in lines
+    assert 'OPENROUTER_API_KEY="sk-test"' in lines
     assert "DOUBLEAGENT_ARCH=host" in lines
     assert "CONTAINER_CONNECTION=doubleagent" in lines
 
 
+def test_an_existing_loose_file_and_folder_are_tightened(world):
+    world.config.parent.mkdir(parents=True, mode=0o755)
+    world.config.parent.chmod(0o755)
+    world.config.write_text("OTHER=1\n")
+    world.config.chmod(0o644)
+    assert go(FakeRun(world.data)) == 0
+    assert stat.S_IMODE(world.config.stat().st_mode) == 0o600
+    assert stat.S_IMODE(world.config.parent.stat().st_mode) == 0o700
+
+
+def test_a_failed_write_leaves_no_temp_file(world, monkeypatch):
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(setup.os, "replace", fail)
+    with pytest.raises(OSError):
+        go(FakeRun(world.data))
+    assert list(world.config.parent.glob("*.tmp")) == []
+
+
 def test_the_key_is_never_printed(world, capsys):
-    assert go() == 0
+    assert go(FakeRun(world.data)) == 0
     captured = capsys.readouterr()
     assert "sk-test" not in captured.out + captured.err
 
@@ -152,31 +233,73 @@ def test_existing_key_is_kept_unless_replaced(world, capsys):
     def never(prompt: str) -> str:
         raise AssertionError("must not ask")
 
-    assert go(ask=never) == 0
+    assert go(FakeRun(world.data), ask=never) == 0
     assert "Keeping your saved OpenRouter key." in capsys.readouterr().out
     assert "sk-old" in world.config.read_text()
-    assert go(replace_key=True) == 0
-    assert "OPENROUTER_API_KEY=sk-test" in world.config.read_text()
+    assert go(FakeRun(world.data), replace_key=True) == 0
+    assert 'OPENROUTER_API_KEY="sk-test"' in world.config.read_text()
     assert "sk-old" not in world.config.read_text()
 
 
-def test_other_config_lines_are_preserved(world):
-    world.config.parent.mkdir(parents=True)
-    world.config.write_text("# mine\nOTHER=1\nOPENROUTER_API_KEY=sk-old\n")
-    assert go(replace_key=True) == 0
-    lines = world.config.read_text().splitlines()
-    assert "# mine" in lines and "OTHER=1" in lines
-    assert sum(line.startswith("OPENROUTER_API_KEY=") for line in lines) == 1
+def test_the_key_is_asked_before_any_machine_command(world):
+    order = []
+    run = FakeRun(world.data)
+
+    def ask(prompt: str) -> str:
+        order.append(len(run.calls))
+        return "sk-test"
+
+    assert go(run, ask=ask) == 0
+    assert order == [0]
 
 
-def test_an_empty_key_is_refused(world, capsys):
-    assert go(ask=lambda prompt: "  ") == 1
+@pytest.mark.parametrize("bad", ["  ", 'a"b', "a b", "a\nb"])
+def test_an_unusable_key_stops_before_any_machine_command(world, capsys, bad):
+    run = FakeRun(world.data)
+    assert go(run, ask=lambda prompt: bad) == 1
     assert "key" in capsys.readouterr().out
-    assert not world.config.exists()
+    assert run.calls == [] and not world.config.exists()
+
+
+@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt])
+def test_a_closed_or_interrupted_prompt_says_no_key_entered(world, capsys, error):
+    def ask(prompt: str) -> str:
+        raise error
+
+    run = FakeRun(world.data)
+    assert go(run, ask=ask) == 1
+    assert "No key entered." in capsys.readouterr().out
+    assert run.calls == []
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        "export OPENROUTER_API_KEY=old",
+        "OPENROUTER_API_KEY = old",
+        "  CONTAINER_CONNECTION = x",
+    ],
+)
+def test_our_lines_are_replaced_however_they_are_spelled(world, stale):
+    world.config.parent.mkdir(parents=True)
+    world.config.write_text(f"# mine\nOTHER='a=b'\n{stale}\n")
+    assert go(FakeRun(world.data), replace_key=True) == 0
+    text = world.config.read_text()
+    assert "old" not in text and " x" not in text
+    assert "# mine" in text and "OTHER='a=b'" in text
+    for name in ("OPENROUTER_API_KEY", "DOUBLEAGENT_ARCH", "CONTAINER_CONNECTION"):
+        assert text.count(name) == 1
+
+
+def test_rerunning_setup_does_not_duplicate_lines(world):
+    assert go(FakeRun(world.data)) == 0
+    first = world.config.read_text()
+    assert go(FakeRun(world.data)) == 0
+    assert world.config.read_text() == first
 
 
 def test_the_test_check_prints_the_verdict(world, capsys):
-    assert go() == 0
+    assert go(FakeRun(world.data)) == 0
     out = capsys.readouterr().out
     assert "Safe" in out and "ms" in out and "Next: add the Claude Code plugin" in out
 
@@ -186,16 +309,20 @@ def test_skip_test_does_not_check(world, monkeypatch):
         raise AssertionError("must not check")
 
     monkeypatch.setattr(setup.hook, "check_package", boom)
-    assert go(skip_test=True) == 0
+    assert go(FakeRun(world.data), skip_test=True) == 0
 
 
-def test_a_failing_test_check_returns_1(world, monkeypatch, capsys):
+def test_a_failing_test_check_returns_1_without_echoing_the_error(
+    world, monkeypatch, capsys
+):
     def boom(spec):
-        raise RuntimeError("podman exploded")
+        raise RuntimeError("bad key sk-test-secret")
 
     monkeypatch.setattr(setup.hook, "check_package", boom)
-    assert go() == 1
-    assert "podman exploded" in capsys.readouterr().out
+    assert go(FakeRun(world.data)) == 1
+    out = capsys.readouterr().out
+    assert "RuntimeError" in out and "doubleagent setup" in out
+    assert "sk-test-secret" not in out
 
 
 @pytest.mark.parametrize("where", ["repo", "home", "parent_of_home", "config", "cache"])
@@ -214,8 +341,39 @@ def test_a_data_folder_that_is_not_dedicated_is_refused(
     if where == "repo":
         (folder / "pyproject.toml").write_text("")
     monkeypatch.setenv("DOUBLEAGENT_HOME", str(folder))
-    run = FakeRun()
+    run = FakeRun(folder)
     assert go(run) == 1
     out = capsys.readouterr().out
     assert "must hold only DoubleAgent data" in out and "DOUBLEAGENT_HOME" in out
     assert run.calls == []
+
+
+def test_a_relative_or_symlinked_data_folder_is_refused(
+    world, monkeypatch, tmp_path, capsys
+):
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    monkeypatch.chdir(tmp_path)
+    for given in ("real", str(link)):
+        monkeypatch.setenv("DOUBLEAGENT_HOME", given)
+        run = FakeRun(real)
+        assert go(run) == 1
+        out = capsys.readouterr().out
+        assert f"real, absolute folder {real}" in out
+        assert run.calls == []
+
+
+def test_the_setup_command_passes_its_flags(monkeypatch):
+    seen = {}
+
+    def fake_setup(**kwargs) -> int:
+        seen.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(setup, "setup", fake_setup)
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["setup", "--skip-test", "--replace-key"])
+    assert exit_info.value.code == 0
+    assert seen == {"replace_key": True, "skip_test": True}

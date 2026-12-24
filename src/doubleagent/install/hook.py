@@ -265,12 +265,10 @@ def _safe_line(verdict: cache.CachedVerdict) -> str:
 
 def _malicious_line(verdict: cache.CachedVerdict) -> str:
     explanation = _sentence(_shorten(verdict.explanation.rstrip("."), MAX_EXPLANATION))
-    claims = _sentence(
-        "; ".join(
-            _shorten(claim.rstrip("."), MAX_CLAIM)
-            for claim in verdict.claims[:MAX_CLAIMS]
-        )
+    claims = "; ".join(
+        _shorten(claim.rstrip("."), MAX_CLAIM) for claim in verdict.claims[:MAX_CLAIMS]
     )
+    claims = _sentence(claims)
     return (
         f"DoubleAgent found {verdict.name} {verdict.version} Malicious: "
         f"{explanation} Evidence: {claims} "
@@ -288,8 +286,9 @@ def _shorten(text: str, limit: int) -> str:
     """At most `limit` characters, cut at a space, with an ellipsis if cut."""
     if len(text) <= limit:
         return text
-    cut = text[: limit - 1]
-    if " " in cut:
+    room = limit - len(ELLIPSIS)
+    cut = text[:room]
+    if text[room] != " " and " " in cut:
         cut = cut.rsplit(" ", 1)[0]
     return cut.rstrip(" ,;:") + ELLIPSIS
 

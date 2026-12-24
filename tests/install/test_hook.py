@@ -645,7 +645,7 @@ def test_malicious_line_cuts_long_text_at_words():
     )
     reason = hook._malicious_line(verdict)
     explanation, rest = reason.split("Malicious: ")[1].split(" Evidence: ")
-    claim = rest.split(". Reproduce:")[0]
+    claim = rest.split(" Reproduce:")[0]
     assert explanation.endswith("word…")
     assert claim.endswith("claim…")
 
@@ -676,3 +676,12 @@ def test_malicious_line_for_a_real_verdict_reads_cleanly():
     for piece in line.split(" Evidence: ")[1].split(". Reproduce:")[0].split("; "):
         assert piece.endswith(("…", "action", "package.json", "payload"))
     assert line.endswith("Reproduce: doubleagent check npm:ppt-creator@1.0.0")
+
+
+def test_malicious_line_has_no_period_after_a_cut_claim():
+    verdict = _verdict("evil", label="Malicious").model_copy(
+        update={"claims": ["short claim", "claim " * 50]}
+    )
+    line = hook._malicious_line(verdict)
+    assert "…." not in line
+    assert "… Reproduce:" in line

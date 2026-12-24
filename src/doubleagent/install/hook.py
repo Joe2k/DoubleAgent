@@ -264,18 +264,24 @@ def _safe_line(verdict: cache.CachedVerdict) -> str:
 
 
 def _malicious_line(verdict: cache.CachedVerdict) -> str:
-    explanation = _shorten(verdict.explanation.rstrip("."), MAX_EXPLANATION)
-    if not explanation.endswith(ELLIPSIS):
-        explanation += "."
-    claims = "; ".join(
-        _shorten(claim.rstrip("."), MAX_CLAIM) for claim in verdict.claims[:MAX_CLAIMS]
+    explanation = _sentence(_shorten(verdict.explanation.rstrip("."), MAX_EXPLANATION))
+    claims = _sentence(
+        "; ".join(
+            _shorten(claim.rstrip("."), MAX_CLAIM)
+            for claim in verdict.claims[:MAX_CLAIMS]
+        )
     )
     return (
         f"DoubleAgent found {verdict.name} {verdict.version} Malicious: "
-        f"{explanation} Evidence: {claims}. "
+        f"{explanation} Evidence: {claims} "
         f"Reproduce: doubleagent check "
         f"{_spec_text(verdict.ecosystem, verdict.name, verdict.version)}"
     )
+
+
+def _sentence(text: str) -> str:
+    """End with a period, unless the text already ends with an ellipsis."""
+    return text if text.endswith(ELLIPSIS) else text + "."
 
 
 def _shorten(text: str, limit: int) -> str:

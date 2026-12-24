@@ -20,6 +20,7 @@ them with `Runtime.invoke`; anything else bypasses the limits and accounting.
 """
 
 import asyncio
+import contextlib
 import functools
 import json
 import os
@@ -322,9 +323,13 @@ def config_file() -> Path:
 
 @functools.cache
 def load_env_files() -> None:
+    """The repo .env and real environment variables win over the user config."""
     load_dotenv()  # never overrides variables already in the environment
-    if config_file().is_file():
-        load_dotenv(config_file(), override=False)
+    path = config_file()
+    if path.is_file():
+        # An unreadable config is skipped, not fatal: the key check reports it.
+        with contextlib.suppress(OSError):
+            load_dotenv(path, override=False)
 
 
 class _UsageHookedClient(llm_compat.AsyncOpenAI):

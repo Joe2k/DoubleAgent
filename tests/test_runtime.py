@@ -18,6 +18,7 @@ from doubleagent.runtime import (
     FakeModel,
     InvalidOutput,
     Runtime,
+    config_file,
     load_env_files,
 )
 from doubleagent.schemas import Verdict
@@ -439,3 +440,34 @@ def test_user_config_file_does_not_override_environment(
     monkeypatch.setenv(SETTING, "already-set")
     load_env_files()
     assert os.environ[SETTING] == "already-set"
+
+
+@pytest.mark.usefixtures("user_config")
+def test_unreadable_user_config_is_skipped() -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root can read a mode-000 file")
+    config = config_file()
+    config.chmod(0)
+    try:
+        load_env_files()
+    finally:
+        config.chmod(0o600)
+    assert SETTING not in os.environ
+
+
+def test_missing_user_config_is_fine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv(SETTING, raising=False)
+    load_env_files.cache_clear()
+    load_env_files()
+    load_env_files.cache_clear()
+
+
+def test_config_file_defaults_to_home_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert config_file() == tmp_path / ".config" / "doubleagent" / "env"

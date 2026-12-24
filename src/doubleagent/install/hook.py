@@ -5,7 +5,6 @@ Exit status is always 0: a crash would only make Claude Code ask the user as usu
 but we would lose our message.
 """
 
-import contextlib
 import functools
 import json
 import os
@@ -13,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -61,33 +60,27 @@ class OutOfTime(Exception):
 
 
 def main() -> None:
+    # Only our JSON may reach stdout. Everything else goes to stderr for the rest of
+    # the process: prints, child processes, and a timed-out check still running.
+    sys.stdout.flush()
+    json_out = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    with json_out:
+        result = _decide_from_stdin()
+        if result is not None:
+            json_out.write(json.dumps(result) + "\n")
+
+
+def _decide_from_stdin() -> dict | None:
     try:
         runtime.load_env_files()
-        event = json.load(sys.stdin)
-        with stdout_sent_to_stderr():  # only our JSON may reach stdout
-            result = decide(event, check_package)
+        return decide(json.load(sys.stdin), check_package)
     except json.JSONDecodeError:
-        return
+        return None
     except Exception as error:  # noqa: BLE001 - the hook must never crash
         print(f"doubleagent hook: {error}", file=sys.stderr)
-        return
-    if result is not None:
-        print(json.dumps(result))
-
-
-@contextlib.contextmanager
-def stdout_sent_to_stderr() -> Generator[None]:
-    """Send both Python prints and child processes' stdout to stderr."""
-    sys.stdout.flush()
-    saved_fd = os.dup(1)
-    os.dup2(2, 1)
-    try:
-        with contextlib.redirect_stdout(sys.stderr):
-            yield
-    finally:
-        sys.stderr.flush()
-        os.dup2(saved_fd, 1)
-        os.close(saved_fd)
+        return None
 
 
 def _has_terminal() -> bool:
@@ -134,12 +127,15 @@ def _check_all(
         if seconds_left <= 0:
             results.append(_out_of_time_before(found[position:]))
             break
-        if isinstance(target, PackageSpec) and _has_malicious(results):
+        if isinstance(target, Unchecked):
+            results.append(_unchecked_result(target))
+            continue
+        if _has_malicious(results):
             results.append(_stopped_at_malicious(target))
             continue
-        check = functools.partial(_check_one, target, check_package)
+        work = functools.partial(_check_one, target, check_package)
         try:
-            results.append(_call_with_deadline(check, seconds_left))
+            results.append(_call_with_deadline(work, seconds_left))
         except OutOfTime:
             line = f"DoubleAgent ran out of time checking {_target_text(target)}"
             results.append(PackageResult("problem", line))
@@ -168,15 +164,12 @@ def _out_of_time_before(targets: list[PackageSpec | Unchecked]) -> PackageResult
 
 
 def _check_one(
-    target: PackageSpec | Unchecked,
-    check_package: Callable[[PackageSpec], cache.CachedVerdict],
+    spec: PackageSpec, check_package: Callable[[PackageSpec], cache.CachedVerdict]
 ) -> PackageResult:
-    if isinstance(target, Unchecked):
-        return _unchecked_result(target)
     try:
-        verdict = check_package(target)
+        verdict = check_package(spec)
     except Exception as error:  # noqa: BLE001 - any failure is one package's error line
-        return PackageResult("problem", _error_line(target, error))
+        return PackageResult("problem", _error_line(spec, error))
     if verdict.label == "Malicious":
         return PackageResult("malicious", _malicious_line(verdict))
     return PackageResult("safe", _safe_line(verdict))

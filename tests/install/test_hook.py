@@ -332,35 +332,36 @@ def test_a_failed_preflight_names_the_fix(fresh_preflight, monkeypatch):
 # main
 
 
-def _run_main(monkeypatch, capsys, stdin: str):
+def _run_main(monkeypatch, capfd, stdin: str):
+    """main moves fd 1 and sys.stdout for good; capfd puts both back after the test."""
     monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     hook.main()
-    return capsys.readouterr()
+    return capfd.readouterr()
 
 
-def test_main_prints_nothing_for_malformed_input(monkeypatch, capsys):
-    assert _run_main(monkeypatch, capsys, "not json").out == ""
+def test_main_prints_nothing_for_malformed_input(monkeypatch, capfd):
+    assert _run_main(monkeypatch, capfd, "not json").out == ""
 
 
-def test_main_prints_nothing_for_a_non_bash_event(monkeypatch, capsys):
-    out = _run_main(monkeypatch, capsys, json.dumps({"tool_name": "Read"})).out
+def test_main_prints_nothing_for_a_non_bash_event(monkeypatch, capfd):
+    out = _run_main(monkeypatch, capfd, json.dumps({"tool_name": "Read"})).out
     assert out == ""
 
 
-def test_main_prints_the_decision_json(monkeypatch, capsys):
+def test_main_prints_the_decision_json(monkeypatch, capfd):
     monkeypatch.setattr(hook, "check_package", lambda spec: _verdict())
     event = json.dumps(_event("npm i axios"))
-    out = _run_main(monkeypatch, capsys, event).out
+    out = _run_main(monkeypatch, capfd, event).out
     assert "systemMessage" in json.loads(out)
 
 
-def test_main_survives_an_unexpected_error(monkeypatch, capsys):
+def test_main_survives_an_unexpected_error(monkeypatch, capfd):
     def explode(event, check_package):
         raise RuntimeError("bug")
 
     monkeypatch.setattr(hook, "decide", explode)
-    captured = _run_main(monkeypatch, capsys, json.dumps(_event("npm i axios")))
+    captured = _run_main(monkeypatch, capfd, json.dumps(_event("npm i axios")))
     assert captured.out == ""
     assert "bug" in captured.err
 
@@ -449,10 +450,7 @@ def test_main_keeps_stray_prints_and_child_output_out_of_the_json(monkeypatch, c
         return {"systemMessage": "ok"}
 
     monkeypatch.setattr(hook, "decide", chatty)
-    monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_event("npm i axios"))))
-    hook.main()
-    captured = capfd.readouterr()
+    captured = _run_main(monkeypatch, capfd, json.dumps(_event("npm i axios")))
     assert captured.out == '{"systemMessage": "ok"}\n'
     assert "stray" in captured.err
     assert "noise" in captured.err
@@ -597,3 +595,35 @@ def test_no_check_starts_after_a_malicious_verdict():
         in reason
     )
     assert "could not check ./local" in reason
+
+
+def test_a_print_after_the_decision_cannot_reach_stdout(monkeypatch, capfd):
+    """A timed-out check keeps running in its thread after main has answered."""
+    answered = threading.Event()
+    lingering = []
+
+    def decide_and_linger(event, check_package):
+        def late() -> None:
+            answered.wait()
+            print("late")
+            subprocess.run(["echo", "late child"], check=True)
+
+        lingering.append(threading.Thread(target=late, daemon=True))
+        lingering[0].start()
+        return {"systemMessage": "ok"}
+
+    monkeypatch.setattr(hook, "decide", decide_and_linger)
+    monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_event("npm i axios"))))
+    hook.main()
+    answered.set()
+    lingering[0].join()
+    captured = capfd.readouterr()
+    assert captured.out == '{"systemMessage": "ok"}\n'
+    assert "late" in captured.err and "late child" in captured.err
+
+
+def test_unchecked_targets_start_no_worker_thread(monkeypatch):
+    monkeypatch.setattr(hook.threading, "Thread", lambda *a, **k: pytest.fail("thread"))
+    result = _decide("npm i ./local", lambda spec: pytest.fail("checked"))
+    assert "could not check ./local" in _reason(result)

@@ -15,19 +15,8 @@ from pathlib import Path
 
 from doubleagent.sandbox import canaries, podman, staging
 from doubleagent.sandbox.base import refuse_sandbox_env
+from doubleagent.sandbox.paths import data_home, scratch_dir
 from doubleagent.schemas import PhaseResult, RunParams, Sample
-
-
-def data_home(repo: Path = Path(__file__).parents[3]) -> Path:
-    """Use DOUBLEAGENT_HOME, else the repo if a pyproject.toml sits beside the package (a checkout), else the user cache."""
-    home = os.environ.get("DOUBLEAGENT_HOME")
-    if home:
-        return Path(home)
-    if (repo / "pyproject.toml").exists():
-        return repo
-    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return cache_root / "doubleagent"
-
 
 _HOME = data_home()
 SAMPLES = _HOME / "data" / "samples"
@@ -275,7 +264,7 @@ def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
         else [item["name"] + item["spec"] for item in declared]
     )
     output_name = "package-lock.json" if npm else "pip-report.json"
-    with tempfile.TemporaryDirectory(prefix="da-resolve-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="da-resolve-", dir=scratch_dir()) as tmp:
         output = Path(tmp)
         result = podman.run_online(
             _IMAGE,
@@ -313,7 +302,7 @@ def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
 def _declared(sample: Sample) -> list[dict]:
     """Every dependency the sample declares, read without network by metadata.py."""
     with (
-        tempfile.TemporaryDirectory(prefix="da-meta-") as tmp,
+        tempfile.TemporaryDirectory(prefix="da-meta-", dir=scratch_dir()) as tmp,
         podman.ensure_sink() as sink,
     ):
         output = Path(tmp)
@@ -425,7 +414,9 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                 podman.ensure_sink() as sink,
             ):
                 for phase in _phases(sample, params):
-                    phase_out = Path(tempfile.mkdtemp(prefix="da-phase-"))
+                    phase_out = Path(
+                        tempfile.mkdtemp(prefix="da-phase-", dir=scratch_dir())
+                    )
                     started = time.monotonic()
                     try:
                         remaining = total_deadline - time.monotonic()

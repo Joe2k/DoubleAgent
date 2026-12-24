@@ -848,3 +848,16 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - In that case the Code Analyst wrote refs as `source:src/utils/swap.js:3` and the evidence check dropped all ten of
   its findings, so no code evidence reached the Investigator in round 1. Without the `source:` prefix, 9 of the 10
   pass.
+
+## 2026-12-24 — Seccomp starts from podman's default allowlist
+
+- Our seccomp file was `defaultAction: SCMP_ACT_ALLOW` with one block rule, so it was looser than podman's own
+  profile. It is now podman's default allowlist (anything unlisted is refused) plus our nine blocks (`unshare`,
+  `setns`, `mount`, `umount2`, `pivot_root`, `keyctl`, `add_key`, `request_key`, `bpf`) as one `SCMP_ACT_ERRNO` rule.
+  `ptrace` and `process_vm_readv` stay allowed, so strace still works.
+- Source: `/usr/share/containers/seccomp.json` from `containers-common-0.69.2-1.fc45` in the `da` VM (podman 6.2.1),
+  the profile the project's podman actually uses. The file comes from the containers/common project, Apache-2.0;
+  JSON has no comments, so the license note lives here. Made by a one-off script: drop the nine names from every rule,
+  drop rules left empty, append the block rule.
+- `tests/sandbox/test_seccomp.py` checks the default action, the blocks and strace's syscalls. The VM podman suite
+  (46 tests, real strace and sink runs) passes under the new profile. Recorded eval runs stay as they are.

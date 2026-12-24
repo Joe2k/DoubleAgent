@@ -54,6 +54,11 @@ def main(argv: list[str] | None = None) -> None:
         help="run the sandbox again instead of using the recorded run",
     )
 
+    sub.add_parser(
+        "hook",
+        help="Claude Code PreToolUse hook: read an event on stdin, check installs",
+    )
+
     saved = sub.add_parser("cache").add_subparsers(dest="cache_cmd", required=True)
     saved.add_parser("clear", help="remove every saved package verdict")
 
@@ -131,6 +136,11 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.cmd == "check":
         _check(parser, args)
+        return
+    if args.cmd == "hook":
+        from doubleagent.install import hook
+
+        hook.main()
         return
     if args.cmd == "cache":
         _cache_clear()

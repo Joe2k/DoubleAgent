@@ -191,7 +191,7 @@ class Runtime:
             self._cost_usd += cost
 
     def _openrouter_model(self, model_size: str) -> OpenRouterModel:
-        _load_dotenv_once()  # OPENROUTER_API_KEY, DOUBLEAGENT_MODEL_*
+        load_env_files()  # OPENROUTER_API_KEY, DOUBLEAGENT_MODEL_*
         model_id = (
             os.environ.get(f"DOUBLEAGENT_MODEL_{model_size.upper()}", "").strip()
             or MODELS[model_size]
@@ -314,7 +314,7 @@ class Runtime:
 
 
 @functools.cache
-def _load_dotenv_once() -> None:
+def load_env_files() -> None:
     load_dotenv()  # never overrides variables already in the environment
 
 

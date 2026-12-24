@@ -1,0 +1,353 @@
+import io
+import json
+
+import pytest
+
+from doubleagent.install import cache, hook, registry
+from doubleagent.install.registry import PackageSpec
+from doubleagent.schemas import Attempt, Finding, Sample, Verdict
+
+ATTENDED = {"tool_name": "Bash", "permission_mode": "default"}
+
+
+def _event(command: str, **extra) -> dict:
+    return {**ATTENDED, "tool_input": {"command": command}, **extra}
+
+
+def _verdict(name="axios", version="1.7.9", label="Safe", ecosystem="npm"):
+    return cache.CachedVerdict(
+        ecosystem=ecosystem,
+        name=name,
+        version=version,
+        sha256="abc",
+        file=f"{name}.tgz",
+        label=label,
+        explanation="Sends ~/.aws/credentials to a server.",
+        claims=["reads credentials", "opens a socket", "posts the file", "a fourth"],
+        checked_at="2026-01-01T00:00:00+00:00",
+    )
+
+
+def _decide(command, check_package, **kwargs):
+    kwargs.setdefault("has_terminal", lambda: True)
+    return hook.decide(_event(command), check_package, **kwargs)
+
+
+def _reason(result: dict | None) -> str:
+    assert result is not None
+    return result["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def _decision(result: dict | None) -> str:
+    assert result is not None
+    return result["hookSpecificOutput"]["permissionDecision"]
+
+
+def _by_name(**labels):
+    return lambda spec: _verdict(
+        spec.name, "1.0.0", labels.get(spec.name, "Safe"), spec.ecosystem
+    )
+
+
+def test_safe_gives_no_decision_only_a_note():
+    result = _decide("npm i axios", lambda spec: _verdict())
+    assert result == {
+        "systemMessage": "DoubleAgent: axios 1.7.9 looks safe "
+        "(checked in a sandbox; not a guarantee)"
+    }
+
+
+def test_malicious_asks_with_claims():
+    result = _decide("npm i evil", lambda spec: _verdict("evil", "2.0.0", "Malicious"))
+    assert _decision(result) == "ask"
+    reason = _reason(result)
+    assert "evil 2.0.0 Malicious" in reason
+    assert "reads credentials; opens a socket; posts the file." in reason
+    assert "a fourth" not in reason
+    assert "Reproduce: doubleagent check npm:evil@2.0.0" in reason
+
+
+def test_malicious_pypi_reproduce_line_uses_pypi_syntax():
+    check = lambda spec: _verdict("evil", "2.0.0", "Malicious", "pypi")
+    assert "doubleagent check pypi:evil==2.0.0" in _reason(
+        _decide("pip install evil", check)
+    )
+
+
+def test_malicious_explanation_is_cut():
+    long = _verdict("evil", label="Malicious").model_copy(
+        update={"explanation": "x" * 500}
+    )
+    assert "x" * 201 not in _reason(_decide("npm i evil", lambda spec: long))
+
+
+def test_malicious_denies_when_unattended():
+    event = _event("npm i evil", permission_mode="bypassPermissions")
+    result = hook.decide(
+        event,
+        lambda spec: _verdict("evil", label="Malicious"),
+        has_terminal=lambda: True,
+    )
+    assert _decision(result) == "deny"
+
+
+def test_malicious_denies_without_a_terminal():
+    result = _decide(
+        "npm i evil",
+        lambda spec: _verdict("evil", label="Malicious"),
+        has_terminal=lambda: False,
+    )
+    assert _decision(result) == "deny"
+
+
+def test_one_malicious_among_safe_ones_asks_and_lists_every_package():
+    result = _decide("npm i axios evil lodash", _by_name(evil="Malicious"))
+    assert _decision(result) == "ask"
+    reason = _reason(result)
+    assert "axios 1.0.0 looks safe" in reason
+    assert "evil 1.0.0 Malicious" in reason
+    assert "lodash 1.0.0 looks safe" in reason
+
+
+def test_one_unchecked_among_safe_ones_asks():
+    result = _decide("npm i axios ./local-dir", _by_name())
+    assert _decision(result) == "ask"
+    assert "could not check ./local-dir" in _reason(result)
+    assert "axios 1.0.0 looks safe" in _reason(result)
+
+
+def test_errors_ask_when_attended_and_pass_with_a_note_when_not():
+    def broken(spec):
+        raise RuntimeError("boom")
+
+    asked = _decide("npm i axios", broken)
+    assert _decision(asked) == "ask"
+    assert "DoubleAgent could not check axios: boom" in _reason(asked)
+
+    passed = _decide("npm i axios", broken, has_terminal=lambda: False)
+    assert list(passed) == ["systemMessage"]
+    assert "could not check axios: boom" in passed["systemMessage"]
+
+
+def test_not_bash_or_no_install_prints_nothing():
+    never = lambda spec: pytest.fail("must not check")
+    assert hook.decide({"tool_name": "Read"}, never) is None
+    assert _decide("ls -la", never) is None
+
+
+def test_cached_verdicts_answer_without_judging(monkeypatch, tmp_path):
+    monkeypatch.setattr(hook.registry, "fetch", lambda spec, samples: _sample())
+    monkeypatch.setattr(hook.cache, "home", lambda: tmp_path)
+    monkeypatch.setattr(hook.check, "judge", lambda *a, **k: pytest.fail("judged"))
+    cache.save(_verdict(), tmp_path)
+    assert hook.check_package(PackageSpec("npm", "axios", "1.7.9")) == _verdict()
+
+
+def test_unknown_package_asks_not_found():
+    def missing(spec):
+        raise registry.NotFound("nope not found on npm")
+
+    result = _decide("npm i nope", missing)
+    assert _decision(result) == "ask"
+    assert "nope was not found on npm/PyPI" in _reason(result)
+
+
+def test_podman_down_asks_fast_with_the_fix():
+    def down(spec):
+        raise hook.PodmanUnavailable(f"podman is not running: {hook.PODMAN_FIX}")
+
+    result = _decide("npm i axios", down)
+    assert _decision(result) == "ask"
+    assert "podman machine start doubleagent" in _reason(result)
+
+
+def test_out_of_time_asks_for_the_rest():
+    ticks = iter([0, 0, 1000])
+    result = _decide(
+        "npm i axios lodash", _by_name(), now=lambda: next(ticks), budget_s=270
+    )
+    assert _decision(result) == "ask"
+    reason = _reason(result)
+    assert "axios 1.0.0 looks safe" in reason
+    assert "ran out of time before checking lodash" in reason
+
+
+def test_custom_registry_asks(monkeypatch):
+    monkeypatch.setattr(
+        hook.commands, "custom_registry", lambda c, cwd, env: "uses a private registry"
+    )
+    result = _decide("npm i axios", _by_name())
+    assert _decision(result) == "ask"
+    assert "uses a private registry" in _reason(result)
+
+
+def test_cwd_from_the_event_reaches_custom_registry(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(
+        hook.commands, "custom_registry", lambda c, cwd, env: seen.append(cwd)
+    )
+    hook.decide(
+        _event("npm i axios", cwd=str(tmp_path)), _by_name(), has_terminal=lambda: True
+    )
+    assert seen == [tmp_path]
+
+
+def test_unattended_checks_the_mode_and_the_terminal():
+    assert hook.unattended({"permission_mode": "bypassPermissions"}, lambda: True)
+    assert hook.unattended({"permission_mode": "default"}, lambda: False)
+    assert not hook.unattended({"permission_mode": "default"}, lambda: True)
+
+
+# check_package
+
+
+def _sample(sha256="abc") -> Sample:
+    return Sample(
+        id="npm/axios-1.7.9",
+        ecosystem="npm",
+        name="axios",
+        version="1.7.9",
+        label="Safe",
+        dataset="own",
+        artifact="registry/axios.tgz",
+        sha256=sha256,
+        language="js",
+    )
+
+
+def _attempt(label_final="Malicious", error=None) -> Attempt:
+    verdict = Verdict(
+        label="Malicious",
+        confidence=0.9,
+        findings=[
+            Finding(claim="reads credentials", quote="q", ref_kind="trace", ref="run:1")
+        ],
+        explanation="Steals secrets.",
+    )
+    return Attempt(
+        sample_id="npm/axios-1.7.9",
+        arm="specialists",
+        repeat=0,
+        label_true="Safe",
+        label_raw=label_final,
+        label_final=label_final,
+        outcome="correct",
+        verdict=verdict if label_final else None,
+        rules_fired=[],
+        requests=1,
+        input_tokens=1,
+        output_tokens=1,
+        cost_usd=0.1,
+        seconds=1,
+        followup_runs=0,
+        findings_total=1,
+        findings_valid=1,
+        llm_log_file=None,
+        error=error,
+    )
+
+
+@pytest.fixture
+def judged(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(hook.registry, "fetch", lambda spec, samples: _sample())
+    monkeypatch.setattr(hook.cache, "home", lambda: tmp_path)
+    monkeypatch.setattr(hook, "_podman_problem", lambda: None)
+
+    def judge(samples, arm, budget, fresh, out):
+        calls.append((arm, budget, fresh))
+        return [_attempt()]
+
+    monkeypatch.setattr(hook.check, "judge", judge)
+    return calls
+
+
+SPEC = PackageSpec("npm", "axios", "1.7.9")
+
+
+def test_a_miss_is_judged_saved_and_then_answered_from_the_cache(judged, tmp_path):
+    first = hook.check_package(SPEC)
+    assert (first.label, first.claims, first.sha256) == (
+        "Malicious",
+        ["reads credentials"],
+        "abc",
+    )
+    assert hook.check_package(SPEC) == first
+    assert judged == [("specialists", 0.5, False)]
+
+
+def test_a_changed_artifact_is_judged_again(judged, tmp_path):
+    cache.save(_verdict().model_copy(update={"sha256": "old"}), tmp_path)
+    hook.check_package(SPEC)
+    assert len(judged) == 1
+
+
+def test_an_attempt_without_a_verdict_raises_its_error(judged, monkeypatch):
+    monkeypatch.setattr(
+        hook.check, "judge", lambda *a, **k: [_attempt(None, error="budget gone")]
+    )
+    with pytest.raises(hook.NoVerdict, match="budget gone"):
+        hook.check_package(SPEC)
+
+
+def test_podman_down_raises_with_the_fix(judged, monkeypatch):
+    monkeypatch.setattr(hook, "_podman_problem", lambda: "podman is down")
+    with pytest.raises(hook.PodmanUnavailable, match="podman is down"):
+        hook.check_package(SPEC)
+    assert judged == []
+
+
+def test_the_podman_preflight_runs_at_most_once(monkeypatch):
+    runs = []
+    monkeypatch.setattr(hook.subprocess, "run", lambda *a, **k: runs.append(a))
+    hook._podman_problem.cache_clear()
+    assert hook._podman_problem() is None
+    assert hook._podman_problem() is None
+    assert len(runs) == 1
+    hook._podman_problem.cache_clear()
+
+
+def test_a_failed_preflight_names_the_fix(monkeypatch):
+    def fail(*args, **kwargs):
+        raise hook.subprocess.TimeoutExpired("podman", 10)
+
+    monkeypatch.setattr(hook.subprocess, "run", fail)
+    hook._podman_problem.cache_clear()
+    assert "podman machine start doubleagent" in (hook._podman_problem() or "")
+    hook._podman_problem.cache_clear()
+
+
+# main
+
+
+def _run_main(monkeypatch, capsys, stdin: str):
+    monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    hook.main()
+    return capsys.readouterr()
+
+
+def test_main_prints_nothing_for_malformed_input(monkeypatch, capsys):
+    assert _run_main(monkeypatch, capsys, "not json").out == ""
+
+
+def test_main_prints_nothing_for_a_non_bash_event(monkeypatch, capsys):
+    out = _run_main(monkeypatch, capsys, json.dumps({"tool_name": "Read"})).out
+    assert out == ""
+
+
+def test_main_prints_the_decision_json(monkeypatch, capsys):
+    monkeypatch.setattr(hook, "check_package", lambda spec: _verdict())
+    event = json.dumps(_event("npm i axios"))
+    out = _run_main(monkeypatch, capsys, event).out
+    assert "systemMessage" in json.loads(out)
+
+
+def test_main_survives_an_unexpected_error(monkeypatch, capsys):
+    def explode(event, check_package):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(hook, "decide", explode)
+    captured = _run_main(monkeypatch, capsys, json.dumps(_event("npm i axios")))
+    assert captured.out == ""
+    assert "bug" in captured.err

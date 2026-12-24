@@ -34,6 +34,8 @@ def require_rootless_podman() -> None:
 
 
 def run_fixture(output_dir: Path) -> tuple[BehaviorReport, Path]:
+    from doubleagent.sandbox.podman import arch  # podman imports this module
+
     require_rootless_podman()
     source = FIXTURE.read_bytes()
     sample = Sample(
@@ -60,7 +62,7 @@ def run_fixture(output_dir: Path) -> tuple[BehaviorReport, Path]:
         "--name",
         name,
         "--pull=never",
-        "--arch=arm64",
+        f"--arch={arch()}",
         "--network=none",
         "--http-proxy=false",
         "--read-only",

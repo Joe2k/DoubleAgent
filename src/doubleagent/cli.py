@@ -59,6 +59,18 @@ def main(argv: list[str] | None = None) -> None:
         help="Claude Code PreToolUse hook: read an event on stdin, check installs",
     )
 
+    setup = sub.add_parser(
+        "setup", help="one-time setup: podman VM, image and OpenRouter key"
+    )
+    setup.add_argument(
+        "--skip-test",
+        action="store_true",
+        help="do not check a test package at the end",
+    )
+    setup.add_argument(
+        "--replace-key", action="store_true", help="ask for a new OpenRouter key"
+    )
+
     saved = sub.add_parser("cache").add_subparsers(dest="cache_cmd", required=True)
     saved.add_parser("clear", help="remove every saved package verdict")
 
@@ -142,6 +154,12 @@ def main(argv: list[str] | None = None) -> None:
 
         hook.main()
         return
+    if args.cmd == "setup":
+        from doubleagent.install import setup as setup_command
+
+        raise SystemExit(
+            setup_command.setup(replace_key=args.replace_key, skip_test=args.skip_test)
+        )
     if args.cmd == "cache":
         _cache_clear()
         return

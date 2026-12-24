@@ -58,7 +58,7 @@ It caught every malicious MCP server (all 7), 94% of PyPI malware and 88% on npm
 ## What to know first
 
 - It misses some malware, especially packages that can tell they're in a sandbox.
-- The plugin checks the npm and PyPI packages named in a command, `npx` and `uvx` included. Their dependencies usually run in the sandbox too, but we don't read their source. It doesn't check a plain `npm install`, `npm ci`, `pip install -r`, or MCP servers and skills you add to Claude.
+- The plugin checks the npm and PyPI packages named in a command, including `npx`, `uvx` and the MCP servers Claude adds with `claude mcp add`. Their dependencies usually run in the sandbox too, but we don't read their source. It doesn't check a plain `npm install`, `npm ci`, `pip install -r`, skills, or MCP servers you add yourself.
 - Claude asks you before it installs malware, or anything we couldn't check. If it can't ask, for example because permission prompts are off, malware is blocked and unchecked packages go through with a note.
 - If Claude Code can't find `doubleagent`, nothing is checked and you only get a note.
 - Parts of the code and the trace go to OpenRouter, on your key.

@@ -97,13 +97,12 @@ def decide(
     """The JSON to print for this tool call, or None to print nothing."""
     if event.get("tool_name") != "Bash":
         return None
-    command = event.get("tool_input", {}).get("command", "")
-    found = commands.targets(command)
-    if not found:
+    command = commands.read(event.get("tool_input", {}).get("command", ""))
+    if not command.targets:
         return None
     cwd = Path(event.get("cwd") or Path.cwd())
     registry_reason = commands.custom_registry(command, cwd, os.environ)
-    results = _check_all(found, check_package, now, budget_s)
+    results = _check_all(command.targets, check_package, now, budget_s)
     return _combine(results, registry_reason, not unattended(event, has_terminal))
 
 

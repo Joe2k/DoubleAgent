@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from doubleagent.install.commands import Unchecked, custom_registry, targets
+from doubleagent.install.commands import Unchecked, custom_registry, read
 from doubleagent.install.registry import PackageSpec
 
 
@@ -12,6 +12,14 @@ def npm(name: str, version: str | None = None) -> PackageSpec:
 
 def pypi(name: str, version: str | None = None) -> PackageSpec:
     return PackageSpec("pypi", name, version)
+
+
+def unreadable(text: str) -> Unchecked:
+    return Unchecked(text, "could not read this command")
+
+
+def registry_reason(command: str, cwd: Path, env: dict) -> str | None:
+    return custom_registry(read(command), cwd, env)
 
 
 CASES = [
@@ -159,16 +167,65 @@ CASES = [
     ),
     ("echo npm install x", []),
     ('echo "npm install x"', []),
+    # the installer's own flags come before the install word
+    ("npm -g i x", [npm("x")]),
+    ("npm --global install x", [npm("x")]),
+    ("npm --prefix web install x", [npm("x")]),
+    ("npm -C web i x", [npm("x")]),
+    ("pnpm --filter web add x", [npm("x")]),
+    ("yarn workspace web add x", [npm("x")]),
+    ("yarn --cwd web add x", [npm("x")]),
+    ("pip -q install x", [pypi("x")]),
+    ("pip --disable-pip-version-check install x", [pypi("x")]),
+    ("pip --log pip.log install x", [pypi("x")]),
+    ("python -m pip -q install x", [pypi("x")]),
+    ("uv --quiet add x", [pypi("x")]),
+    ("uv --directory web add x", [pypi("x")]),
+    ("timeout 120 npm install foo", [npm("foo")]),
+    ("timeout -s KILL 5m npm i x", [npm("x")]),
+    ("echo x | xargs npm install", [unreadable("xargs npm install")]),
+    ("xargs -I {} npm i {}", [unreadable("xargs -I '{}' npm i '{}'")]),
+    ("ls | xargs rm", []),
+    # an installer with an install word that could not be read is not passed
+    ("npm --weird value install x", [unreadable("npm --weird value install x")]),
+    ("pip --weird value install x", [unreadable("pip --weird value install x")]),
+    (
+        "uv tool --weird value install x",
+        [unreadable("uv tool --weird value install x")],
+    ),
+    ("pipx --weird value run x", [unreadable("pipx --weird value run x")]),
+    ("npm test", []),
+    ("npm run build", []),
+    ("pip list", []),
+    ("uv sync", []),
+    ("uv run pytest", []),
+    # runners and version-named installers
+    ("uvx ruff check .", [pypi("ruff")]),
+    ("uvx --from black==24.1.0 black .", [pypi("black", "24.1.0")]),
+    ("uvx -p 3.12 ruff", [pypi("ruff")]),
+    ("uvx --with rich ruff", [pypi("ruff"), pypi("rich")]),
+    ("uv tool install black", [pypi("black")]),
+    ("uv tool run ruff", [pypi("ruff")]),
+    ("pipx run cowsay", [pypi("cowsay")]),
+    ("pipx run --spec cowsay==6.0 cowsay hi", [pypi("cowsay", "6.0")]),
+    ("npm exec cowsay hi", [npm("cowsay")]),
+    ("npm exec --package cowsay -- cowsay hi", [npm("cowsay")]),
+    ("npm x -p cowsay cowsay", [npm("cowsay")]),
+    ("yarn dlx create-vite", [npm("create-vite")]),
+    ("bun x prettier", [npm("prettier")]),
+    ("pip3.12 install x", [pypi("x")]),
+    ("python3.12 -m pip install x", [pypi("x")]),
+    ("corepack pnpm add x", [npm("x")]),
 ]
 
 
 @pytest.mark.parametrize(("command", "expected"), CASES)
 def test_targets(command: str, expected: list) -> None:
-    assert targets(command) == expected
+    assert read(command).targets == expected
 
 
 def test_unreadable_package_name() -> None:
-    assert targets("pip install '!!'") == [
+    assert read("pip install '!!'").targets == [
         Unchecked("!!", "could not read this package name")
     ]
 
@@ -184,7 +241,7 @@ def test_unreadable_package_name() -> None:
     ],
 )
 def test_custom_registry_in_command(tmp_path: Path, command: str) -> None:
-    assert custom_registry(command, tmp_path, {}) is not None
+    assert registry_reason(command, tmp_path, {}) is not None
 
 
 @pytest.mark.parametrize(
@@ -197,7 +254,7 @@ def test_custom_registry_in_command(tmp_path: Path, command: str) -> None:
     ],
 )
 def test_custom_registry_in_env(tmp_path: Path, name: str, command: str) -> None:
-    assert custom_registry(command, tmp_path, {name: "https://r.example"}) is not None
+    assert registry_reason(command, tmp_path, {name: "https://r.example"}) is not None
 
 
 @pytest.mark.parametrize(
@@ -205,14 +262,14 @@ def test_custom_registry_in_env(tmp_path: Path, name: str, command: str) -> None
 )
 def test_custom_registry_in_project_npmrc(tmp_path: Path, line: str) -> None:
     (tmp_path / ".npmrc").write_text(f"# comment\n{line}\n")
-    assert custom_registry("npm i x", tmp_path, {}) is not None
+    assert registry_reason("npm i x", tmp_path, {}) is not None
 
 
 def test_custom_registry_in_home_npmrc(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     (home / ".npmrc").write_text("registry=https://r.example\n")
-    assert custom_registry("npm i x", tmp_path, {"HOME": str(home)}) is not None
+    assert registry_reason("npm i x", tmp_path, {"HOME": str(home)}) is not None
 
 
 @pytest.mark.parametrize("where", [".config/pip/pip.conf", ".pip/pip.conf"])
@@ -221,7 +278,7 @@ def test_custom_registry_in_home_pip_conf(tmp_path: Path, where: str) -> None:
     conf.parent.mkdir(parents=True)
     conf.write_text("[global]\nindex-url = https://r.example\n")
     assert (
-        custom_registry("pip install x", tmp_path, {"HOME": str(tmp_path)}) is not None
+        registry_reason("pip install x", tmp_path, {"HOME": str(tmp_path)}) is not None
     )
 
 
@@ -229,36 +286,36 @@ def test_custom_registry_in_pip_config_file(tmp_path: Path) -> None:
     conf = tmp_path / "my.conf"
     conf.write_text("[global]\nextra-index-url = https://r.example\n")
     env = {"PIP_CONFIG_FILE": str(conf)}
-    assert custom_registry("pip install x", tmp_path, env) is not None
+    assert registry_reason("pip install x", tmp_path, env) is not None
 
 
-def test_no_custom_registry(tmp_path: Path) -> None:
+def test_no_registry_reason(tmp_path: Path) -> None:
     (tmp_path / ".npmrc").write_text("save-exact=true\n")
     env = {
         "HOME": str(tmp_path / "missing"),
         "PIP_CONFIG_FILE": str(tmp_path / "none.conf"),
     }
-    assert custom_registry("npm i x", tmp_path, env) is None
+    assert registry_reason("npm i x", tmp_path, env) is None
 
 
 def test_custom_registry_ignored_without_install(tmp_path: Path) -> None:
     env = {"PIP_INDEX_URL": "https://r.example"}
-    assert custom_registry("ls", tmp_path, env) is None
-    assert custom_registry("npm install", tmp_path, env) is None
+    assert registry_reason("ls", tmp_path, env) is None
+    assert registry_reason("npm install", tmp_path, env) is None
 
 
 def test_registry_sources_match_the_ecosystem(tmp_path: Path) -> None:
     (tmp_path / ".npmrc").write_text("registry=https://corp.example\n")
     env = {"PIP_INDEX_URL": "https://corp.example", "HOME": str(tmp_path)}
-    assert custom_registry("pip install x", tmp_path, {"HOME": str(tmp_path)}) is None
+    assert registry_reason("pip install x", tmp_path, {"HOME": str(tmp_path)}) is None
     assert (
-        custom_registry("npm i x", tmp_path, {"PIP_INDEX_URL": "https://c"}) is not None
+        registry_reason("npm i x", tmp_path, {"PIP_INDEX_URL": "https://c"}) is not None
     )
     assert (
-        custom_registry("npm i y", tmp_path / "other", {"PIP_INDEX_URL": "https://c"})
+        registry_reason("npm i y", tmp_path / "other", {"PIP_INDEX_URL": "https://c"})
         is None
     )
-    assert custom_registry("pip install x", tmp_path, env) is not None
+    assert registry_reason("pip install x", tmp_path, env) is not None
 
 
 @pytest.mark.parametrize(
@@ -266,27 +323,78 @@ def test_registry_sources_match_the_ecosystem(tmp_path: Path) -> None:
 )
 def test_default_npm_registry_is_not_custom(tmp_path: Path, url: str) -> None:
     (tmp_path / ".npmrc").write_text(f"registry={url}\n")
-    assert custom_registry("npm i x", tmp_path, {}) is None
-    assert custom_registry(f"npm i --registry {url} x", tmp_path, {}) is None
+    assert registry_reason("npm i x", tmp_path, {}) is None
+    assert registry_reason(f"npm i --registry {url} x", tmp_path, {}) is None
 
 
 @pytest.mark.parametrize("url", ["https://pypi.org/simple", "https://pypi.org/simple/"])
 def test_default_pypi_index_is_not_custom(tmp_path: Path, url: str) -> None:
-    assert custom_registry("pip install x", tmp_path, {"PIP_INDEX_URL": url}) is None
-    assert custom_registry(f"pip install -i {url} x", tmp_path, {}) is None
+    assert registry_reason("pip install x", tmp_path, {"PIP_INDEX_URL": url}) is None
+    assert registry_reason(f"pip install -i {url} x", tmp_path, {}) is None
 
 
 def test_pip_config_colon_and_install_section(tmp_path: Path) -> None:
     conf = tmp_path / "pip.conf"
     conf.write_text("[install]\nindex-url : https://corp.example\n")
     assert (
-        custom_registry("pip install x", tmp_path, {"PIP_CONFIG_FILE": str(conf)})
+        registry_reason("pip install x", tmp_path, {"PIP_CONFIG_FILE": str(conf)})
         is not None
     )
 
 
 def test_custom_registry_inside_bash_c(tmp_path: Path) -> None:
     assert (
-        custom_registry("bash -c 'pip install -i https://c x'", tmp_path, {})
+        registry_reason("bash -c 'pip install -i https://c x'", tmp_path, {})
         is not None
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "PIP_INDEX_URL=https://r.example pip install requests",
+        "npm_config_registry=https://r.example npm i axios",
+        "env UV_INDEX_URL=https://r.example uv add httpx",
+        "PIP_INDEX_URL=https://r.example bash -c 'pip install requests'",
+    ],
+)
+def test_custom_registry_set_in_front_of_the_command(tmp_path: Path, command: str):
+    assert registry_reason(command, tmp_path, {}) is not None
+
+
+def test_a_setting_in_front_of_one_command_does_not_reach_the_next(tmp_path: Path):
+    command = "PIP_INDEX_URL=https://r.example pip install a; pip install b"
+    assert read(command).targets == [pypi("a"), pypi("b")]
+    assert (
+        registry_reason(
+            "PIP_INDEX_URL=https://r.example true; pip install b", tmp_path, {}
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX", "UV_EXTRA_INDEX_URL"]
+)
+@pytest.mark.parametrize("command", ["uv add x", "pip install x"])
+def test_custom_registry_in_uv_env(tmp_path: Path, name: str, command: str) -> None:
+    assert registry_reason(command, tmp_path, {name: "https://r.example"}) is not None
+
+
+def test_custom_registry_in_macos_pip_conf(tmp_path: Path) -> None:
+    conf = tmp_path / "Library" / "Application Support" / "pip" / "pip.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("[global]\nindex-url = https://r.example\n")
+    env = {"HOME": str(tmp_path)}
+    assert registry_reason("pip install x", tmp_path, env) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm --registry https://r.example install x",
+        "pip --index-url https://r.example install x",
+    ],
+)
+def test_custom_registry_flag_before_the_install_word(tmp_path: Path, command: str):
+    assert registry_reason(command, tmp_path, {}) is not None

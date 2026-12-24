@@ -81,7 +81,9 @@ VALUE_FLAGS = {
     "--prefix", "--python", "--save-prefix", "--tag",
 }  # fmt: skip
 # Where npm-family tools run or which workspace they use; pip's -c and -C mean other things.
-NODE_VALUE_FLAGS = VALUE_FLAGS | {"--workspace", "--filter", "-C", "--dir", "--cwd"}
+NODE_VALUE_FLAGS = VALUE_FLAGS | {
+    "--workspace", "--filter", "-C", "--dir", "--cwd", "--omit", "--include", "--loglevel",
+}  # fmt: skip
 # npm's -w names a workspace; pnpm's -w is --workspace-root and takes no value.
 NPM_VALUE_FLAGS = NODE_VALUE_FLAGS | {"-w"}
 # Also pip's and uv's own flags before the subcommand; -p is uv's and uvx's --python,
@@ -108,6 +110,17 @@ FILE_FLAGS = {
 PACKAGE_FLAGS = {"npm": {"-p", "--package"}, "pypi": {"--from", "--spec"}}
 # uvx --with and uv run --with add packages next to the one they run.
 EXTRA_PACKAGE_FLAGS = {"--with"}
+# uv run's own flags that take a value, besides pip's and uv's global ones.
+UV_RUN_VALUE_FLAGS = {
+    "--extra", "--group", "--package", "--env-file", "--with-requirements", "--index",
+    "--default-index",
+}  # fmt: skip
+# Value flags whose value is a folder, a workspace or a setting, never a package.
+NON_PACKAGE_VALUE_FLAGS = {
+    "--prefix", "-w", "--workspace", "--filter", "-C", "--dir", "--cwd", "--target", "-t",
+    "--config-settings", "--directory", "--project", "--python", "-p", "--omit", "--include",
+    "--loglevel",
+}  # fmt: skip
 
 NPM_DEFAULT_REGISTRY = "https://registry.npmjs.org"
 PYPI_DEFAULT_INDEX = "https://pypi.org/simple"
@@ -178,8 +191,8 @@ def read(command: str) -> ParsedCommand:
             targets.append(item)
             continue
         found = _read_targets(item)
-        if not found and _has_plain_words(item.args):
-            # The words name something, but a flag we read as taking a value took it.
+        if not found and _names_something(item):
+            # A flag we read as taking a value took the package.
             found = [Unchecked(item.segment, UNREADABLE_COMMAND)]
         targets.extend(found)
         if found:
@@ -187,8 +200,10 @@ def read(command: str) -> ParsedCommand:
     return ParsedCommand(targets, installs)
 
 
-def _has_plain_words(args: list[str]) -> bool:
-    return any(not arg.startswith("-") for arg in args)
+def _names_something(install: _Install) -> bool:
+    """Whether a word is left once flags and folder or setting values are skipped."""
+    skipped = install.value_flags & NON_PACKAGE_VALUE_FLAGS
+    return _first_plain_word(install.args, skipped) is not None
 
 
 def custom_registry(
@@ -245,7 +260,7 @@ def _installs_in_segment(words: list[str]) -> list[_Install | Unchecked]:
         return [_unreadable(words)]
     settings = _settings(prefixes)
     segment = shlex.join(words)
-    return [_with_settings(_from(item, segment), settings) for item in found]
+    return [_with_settings(_with_segment(item, segment), settings) for item in found]
 
 
 def _installs_in_program(words: list[str]) -> list[_Install | Unchecked]:
@@ -288,7 +303,7 @@ def _settings(words: list[str]) -> dict[str, str]:
     return {name: value for name, _, value in pairs}
 
 
-def _from(item: _Install | Unchecked, segment: str) -> _Install | Unchecked:
+def _with_segment(item: _Install | Unchecked, segment: str) -> _Install | Unchecked:
     if isinstance(item, Unchecked) or item.segment:  # inside bash -c it is set already
         return item
     return dataclasses.replace(item, segment=segment)
@@ -370,14 +385,15 @@ def _skip_flags(words: list[str], value_flags: set[str]) -> list[str]:
     return words
 
 
-def _takes_value(flag: str, value_flags: set[str]) -> bool:
-    if flag.startswith("--"):
-        return flag in value_flags
+def _takes_value(word: str, value_flags: set[str]) -> bool:
+    """Whether the word is a flag whose value is the next word."""
+    if word.startswith("--"):
+        return word in value_flags
     # A short cluster such as -Hu takes its value for the last letter.
-    return len(flag) > 1 and f"-{flag[-1]}" in value_flags
+    return word.startswith("-") and len(word) > 1 and f"-{word[-1]}" in value_flags
 
 
-def _find_install(words: list[str]) -> _Install | None:
+def _find_install(words: list[str]) -> _Install | Unchecked | None:
     program, rest = _program_name(words)
     if program in NODE_INSTALLERS:
         return _find_node_install(program, rest)
@@ -426,7 +442,8 @@ def _create_args(args: list[str], value_flags: set[str]) -> list[str]:
     """The arguments with the first one renamed to the package that create runs."""
     renamed = list(args)
     position = _first_plain_word(args, value_flags)
-    if position is not None:
+    # A path, URL or user/repo stays as it is, to be reported as what it is.
+    if position is not None and not _unchecked_reason("npm", args[position]):
         renamed[position] = _create_package(args[position])
     return renamed
 
@@ -452,7 +469,7 @@ def _create_package(name: str) -> str:
     return f"{scope}/{created}{version}"
 
 
-def _find_python_install(program: str, rest: list[str]) -> _Install | None:
+def _find_python_install(program: str, rest: list[str]) -> _Install | Unchecked | None:
     flags, rest = _leading_flags(rest, PYPI_VALUE_FLAGS)
     if program == "uv" and rest[:1] == ["run"]:
         return _uv_run_install(flags, rest[1:])
@@ -465,13 +482,21 @@ def _find_python_install(program: str, rest: list[str]) -> _Install | None:
     return None
 
 
-def _uv_run_install(flags: list[str], rest: list[str]) -> _Install | None:
+def _uv_run_install(flags: list[str], rest: list[str]) -> _Install | Unchecked | None:
     """uv run installs only its --with packages; the words after its own flags are the script's."""
-    options, _ = _leading_flags(rest, PYPI_VALUE_FLAGS | EXTRA_PACKAGE_FLAGS)
-    packages = _flag_values(options, EXTRA_PACKAGE_FLAGS)
-    if not packages:
-        return None
-    return _Install("pypi", packages, PYPI_VALUE_FLAGS, leading_flags=flags + options)
+    value_flags = PYPI_VALUE_FLAGS | UV_RUN_VALUE_FLAGS | EXTRA_PACKAGE_FLAGS
+    options, _ = _leading_flags(rest, value_flags)
+    packages = _with_packages(_flag_values(options, EXTRA_PACKAGE_FLAGS))
+    if packages:
+        return _Install("pypi", packages, value_flags, leading_flags=flags + options)
+    if _flag_values(rest, EXTRA_PACKAGE_FLAGS):  # --with after a flag we do not know
+        return _unreadable(["uv", *flags, "run", *rest])
+    return None
+
+
+def _with_packages(values: list[str]) -> list[str]:
+    """--with rich,httpx names two packages."""
+    return [name for value in values for name in value.split(",")]
 
 
 def _flag_values(args: list[str], flags: set[str]) -> list[str]:
@@ -507,9 +532,8 @@ def _install_targets(install: _Install) -> list[PackageSpec | Unchecked]:
         if flag in FILE_FLAGS:
             value = inline_value or next(args, "")
             found.append(Unchecked(f"{flag} {value}".strip(), FILE_FLAGS[flag]))
-        elif flag in install.value_flags:
-            if not inline_value:
-                next(args, None)
+        elif _takes_value(arg, install.value_flags):
+            next(args, None)
         elif not arg.startswith("-"):
             found.append(_classify(install.ecosystem, arg))
     return found
@@ -525,10 +549,9 @@ def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
         if flag in PACKAGE_FLAGS[install.ecosystem]:
             named.append(inline_value or next(args, ""))
         elif flag in EXTRA_PACKAGE_FLAGS:
-            extras.append(inline_value or next(args, ""))
-        elif flag in install.value_flags:
-            if not inline_value:
-                next(args, None)
+            extras.extend(_with_packages([inline_value or next(args, "")]))
+        elif _takes_value(arg, install.value_flags):
+            next(args, None)
         elif not arg.startswith("-") and first_positional is None:
             first_positional = arg
     if not named and first_positional:

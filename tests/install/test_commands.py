@@ -240,12 +240,44 @@ CASES = [
     # uv run installs only its --with packages
     ("uv run --with rich script.py", [pypi("rich")]),
     ("uv run --with rich --with=httpx python x.py", [pypi("rich"), pypi("httpx")]),
-    ("uv run script.py --with rich", []),
+    ("uv run script.py --with rich", [unreadable("uv run script.py --with rich")]),
     ("uv run script.py", []),
     # pip's -C is --config-settings and takes a value
     ("pip install -C foo=bar x", [pypi("x")]),
     ("pip install --config-settings foo=bar x", [pypi("x")]),
     ("export A=1 && pip install x", [pypi("x")]),
+    # uv run's own value flags come before the script
+    ("uv run --extra dev --with rich s.py", [pypi("rich")]),
+    ("uv run --group lint --with rich s.py", [pypi("rich")]),
+    ("uv run --package api --with rich s.py", [pypi("rich")]),
+    ("uv run --env-file .env --with rich s.py", [pypi("rich")]),
+    ("uv run --with-requirements r.txt --with rich s.py", [pypi("rich")]),
+    ("uv run --index https://x --with rich s.py", [pypi("rich")]),
+    ("uv run -p 3.12 --with rich s.py", [pypi("rich")]),
+    (
+        "uv run --weird v --with rich s.py",
+        [unreadable("uv run --weird v --with rich s.py")],
+    ),
+    ("uv run --with rich,httpx s.py", [pypi("rich"), pypi("httpx")]),
+    ("uvx --with rich,httpx ruff", [pypi("ruff"), pypi("rich"), pypi("httpx")]),
+    # a flag's value that is a folder or a setting is not a package
+    ("npm install --prefix web", []),
+    ("npm install -w web", []),
+    ("npm init -w web", []),
+    ("pnpm install --filter web", []),
+    ("pnpm install -C web", []),
+    ("yarn install --cwd web", []),
+    ("bun install --cwd web", []),
+    ("pip install --target out", []),
+    ("pip install -C k=v", []),
+    ("npm install --omit dev", []),
+    ("npm install --include dev x", [npm("x")]),
+    ("npm install --loglevel silent x", [npm("x")]),
+    ("npm i -Dw web x", [npm("x")]),
+    ("npx -yp cowsay cowsay", [npm("cowsay")]),
+    # create keeps what is not a package name as it is
+    ("bun create user/repo", [Unchecked("user/repo", "a git URL")]),
+    ("npm init ./x", [Unchecked("./x", "a local path")]),
 ]
 
 

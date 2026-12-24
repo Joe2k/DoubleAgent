@@ -249,3 +249,76 @@ def test_cache_clear_says_how_many_it_removed(monkeypatch, tmp_path, capsys):
     main(["cache", "clear"])
     assert capsys.readouterr().out == "Removed 1 saved verdict.\n"
     assert cache.clear(cache.home()) == 0
+
+
+class _FakeRealSandbox:
+    def __init__(self, picked):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def _stub_judging(monkeypatch, work):
+    from doubleagent import check
+
+    monkeypatch.setattr(check, "RealSandbox", _FakeRealSandbox)
+    monkeypatch.setattr(check.harness, "run", work)
+
+
+def test_judge_prints_the_verdicts_to_the_given_stream(monkeypatch, capsys):
+    from io import StringIO
+
+    from doubleagent import check
+
+    async def work(*args, **kwargs):
+        return [_attempt()]
+
+    _stub_judging(monkeypatch, work)
+    out = StringIO()
+    sample = _sample("npm/ppt-creator-1.0.0")
+    attempts = check.judge([sample, sample], "specialists", 0.5, False, out)
+    assert len(attempts) == 1
+    assert out.getvalue().startswith("Judging ppt-creator with specialists.")
+    assert out.getvalue().count("ppt-creator 1.0.0 (npm)") == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_the_budget_stop_line_comes_after_the_verdicts(monkeypatch):
+    from io import StringIO
+
+    from doubleagent import check
+    from doubleagent.eval.harness import BudgetGuardStop
+
+    async def work(*args, **kwargs):
+        raise BudgetGuardStop("over", [_attempt()])
+
+    _stub_judging(monkeypatch, work)
+    out = StringIO()
+    check.judge([_sample("npm/ppt-creator-1.0.0")], "specialists", 0.5, False, out)
+    text = out.getvalue()
+    assert text.index("ppt-creator 1.0.0 (npm)") < text.index("Stopped early")
+
+
+def test_the_cli_turns_registry_failures_into_a_clean_error(monkeypatch, capsys):
+    from doubleagent import check
+    from doubleagent.cli import main
+    from doubleagent.install import registry
+
+    monkeypatch.setenv("PYTHONHASHSEED", "0")
+    for error in (
+        registry.NotFound("nope not found on npm"),
+        registry.Unsupported("odd"),
+    ):
+
+        def fail(*_, error=error):
+            raise error
+
+        monkeypatch.setattr(check, "run", fail)
+        with pytest.raises(SystemExit) as stop:
+            main(["check", "npm:nope"])
+        assert stop.value.code == 2
+        assert str(error) in capsys.readouterr().err

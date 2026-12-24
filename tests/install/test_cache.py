@@ -53,3 +53,18 @@ def test_cache_home_follows_xdg_state_home(monkeypatch, tmp_path):
 def test_cache_home_is_outside_the_shared_folder(monkeypatch):
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     assert not cache.home().is_relative_to(runner.data_home())
+
+
+def test_a_corrupt_saved_verdict_is_a_miss(tmp_path):
+    cache.save(_verdict(), tmp_path)
+    (entry,) = tmp_path.rglob("*.json")
+    entry.write_text("{")
+    assert cache.lookup("npm", "@scope/pkg", "1.0.0", "a" * 64, tmp_path) is None
+    entry.write_bytes(b"\xff\xfe")
+    assert cache.lookup("npm", "@scope/pkg", "1.0.0", "a" * 64, tmp_path) is None
+
+
+def test_clear_leaves_no_empty_folders(tmp_path):
+    cache.save(_verdict(), tmp_path)
+    cache.clear(tmp_path)
+    assert list(tmp_path.rglob("*")) == []

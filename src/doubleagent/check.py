@@ -297,6 +297,7 @@ def finish(work: Coroutine[Any, Any, list[Attempt]]) -> tuple[list[Attempt], boo
 
 
 def load_manifests() -> list[Manifest]:
+    """Every dataset split whose manifest file exists."""
     return [
         dataset.load(split)
         for split in ("dev", "test", "redteam")
@@ -311,7 +312,7 @@ def judge(
     fresh: bool,
     out: TextIO | None = None,
 ) -> list[Attempt]:
-    """Judge `samples` with `arm`, narrating to `out` (stdout by default)."""
+    """Judge `samples` with `arm`; narration, verdicts and a budget stop go to `out`."""
     out = out or sys.stdout
     picked = {s.id: s for s in samples}
     logging.disable(logging.WARNING)  # library chatter; errors still show
@@ -333,9 +334,9 @@ def judge(
         if fresh:  # an empty run cache: the sandbox really runs
             runner.RUNS = work_dir / "sandbox"
             runner.RUNS.mkdir()
-        manifest = Manifest(split="dev", seed=0, samples=samples)
+        manifest = Manifest(split="dev", seed=0, samples=list(picked.values()))
         (work_dir / "dev.json").write_text(manifest.model_dump_json())
-        names = ", ".join(s.name for s in samples)
+        names = ", ".join(s.name for s in picked.values())
         print(f"Judging {names} with {arm}.\n", file=out)
         with RealSandbox(picked) as real:
 
@@ -363,6 +364,8 @@ def judge(
             finally:
                 runner.RUNS = cache
     print(file=out)
+    for attempt in attempts:
+        print(describe(picked[attempt.sample_id], attempt), file=out)
     if stopped:
         print(f"Stopped early: the rest would pass the ${budget:.2f} budget.", file=out)
     return attempts
@@ -370,7 +373,4 @@ def judge(
 
 def run(names: list[str], arm: str, budget: float, fresh: bool) -> None:
     """Judge `names` with `arm`, narrating; raises ValueError on an unknown name."""
-    samples = resolve(names, load_manifests())
-    by_id = {s.id: s for s in samples}
-    for attempt in judge(samples, arm, budget, fresh):
-        print(describe(by_id[attempt.sample_id], attempt))
+    judge(resolve(names, load_manifests()), arm, budget, fresh)

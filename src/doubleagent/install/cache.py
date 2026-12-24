@@ -46,7 +46,10 @@ def lookup(
     path = _path(ecosystem, name, version, home)
     if not path.exists():
         return None
-    saved = CachedVerdict.model_validate_json(path.read_text())
+    try:
+        saved = CachedVerdict.model_validate_json(path.read_text())
+    except OSError, ValueError:  # unreadable or hand-edited: judge again
+        return None
     return saved if saved.sha256 == sha256 else None
 
 
@@ -62,8 +65,13 @@ def save(verdict: CachedVerdict, home: Path) -> None:
 
 def clear(home: Path) -> int:
     """Remove every saved verdict; returns how many."""
+    root = home / "verdicts"
     removed = 0
-    for path in (home / "verdicts").rglob("*.json"):
+    for path in root.rglob("*.json"):
         path.unlink()
         removed += 1
+    folders = sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True)
+    for folder in [*folders, root]:
+        if folder.exists() and not any(folder.iterdir()):
+            folder.rmdir()
     return removed

@@ -89,6 +89,8 @@ PYPI_VALUE_FLAGS = VALUE_FLAGS | {
 }  # fmt: skip
 REQUIREMENTS_FILE = "a requirements file"
 CONSTRAINTS_FILE = "a constraints file"
+# Files the user wrote that list packages: they get a note, not a question.
+PACKAGE_LIST_FILES = {REQUIREMENTS_FILE, CONSTRAINTS_FILE}
 # Flags whose value is a file or path we cannot check, with what to call it.
 FILE_FLAGS = {
     "-r": REQUIREMENTS_FILE,

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import stat
@@ -538,3 +539,27 @@ def test_every_command_but_setup_loads_the_user_config_first(monkeypatch):
     with pytest.raises(SystemExit):
         cli.main(["setup"])
     assert events == []
+
+
+def test_every_line_prints_in_order_through_a_pipe(world, monkeypatch):
+    piped = io.TextIOWrapper(io.BytesIO())
+    monkeypatch.setattr("sys.stdout", piped)
+    assert go(FakeRun(world.data)) == 0
+    assert piped.line_buffering
+
+
+@pytest.mark.parametrize("entries", [[], ["data", "runs", "tmp", "seccomp.json"]])
+def test_an_empty_or_doubleagent_data_folder_is_accepted(world, entries):
+    world.data.mkdir()
+    for name in entries:
+        (world.data / name).mkdir()
+    assert go(FakeRun(world.data)) == 0
+
+
+def test_a_data_folder_holding_other_files_is_refused(world, capsys):
+    world.data.mkdir()
+    (world.data / "notes.txt").write_text("mine")
+    run = FakeRun(world.data)
+    assert go(run) == 1
+    assert "must hold only DoubleAgent data" in capsys.readouterr().out
+    assert run.calls == []

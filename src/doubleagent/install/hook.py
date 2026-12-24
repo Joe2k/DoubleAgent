@@ -35,6 +35,7 @@ NO_PODMAN = (
 )
 MAX_EXPLANATION = 200
 MAX_CLAIMS = 3
+MAX_CLAIM = 120
 MAX_ERROR = 160
 RULE_MEANINGS = {
     "canary_exfil": "a planted fake secret reached the fake internet",
@@ -113,7 +114,10 @@ def decide(
     cwd = Path(event.get("cwd") or Path.cwd())
     registry_reason = commands.custom_registry(command, cwd, os.environ)
     results = _check_all(command.targets, check_package, now, budget_s)
-    return _combine(results, registry_reason, not unattended(event, has_terminal))
+    attended = not unattended(event, has_terminal)
+    always_deny = os.environ.get("DOUBLEAGENT_ON_MALICIOUS") == "deny"
+    on_malicious = "ask" if attended and not always_deny else "deny"
+    return _combine(results, registry_reason, attended, on_malicious)
 
 
 def _check_all(
@@ -168,8 +172,7 @@ def _check_one(
     check_package: Callable[[PackageSpec], cache.CachedVerdict],
 ) -> PackageResult:
     if isinstance(target, Unchecked):
-        line = f"DoubleAgent could not check {target.text}: {target.reason}"
-        return PackageResult("problem", line)
+        return _unchecked_result(target)
     try:
         verdict = check_package(target)
     except Exception as error:  # noqa: BLE001 - any failure is one package's error line
@@ -177,6 +180,17 @@ def _check_one(
     if verdict.label == "Malicious":
         return PackageResult("malicious", _malicious_line(verdict))
     return PackageResult("safe", _safe_line(verdict))
+
+
+def _unchecked_result(target: Unchecked) -> PackageResult:
+    if target.reason in commands.PACKAGE_LIST_FILES:
+        line = (
+            f"DoubleAgent did not check {target.text}: "
+            f"packages in {target.reason} are not checked"
+        )
+        return PackageResult("safe", line)
+    line = f"DoubleAgent could not check {target.text}: {target.reason}"
+    return PackageResult("problem", line)
 
 
 def _call_with_deadline[T](work: Callable[[], T], seconds: float) -> T:
@@ -206,7 +220,10 @@ def unattended(event: dict, has_terminal: Callable[[], bool]) -> bool:
 
 
 def _combine(
-    results: list[PackageResult], registry_reason: str | None, attended: bool
+    results: list[PackageResult],
+    registry_reason: str | None,
+    attended: bool,
+    on_malicious: str,
 ) -> dict:
     lines = {
         severity: [r.line for r in results if r.severity == severity]
@@ -216,7 +233,7 @@ def _combine(
         lines["problem"].insert(0, registry_reason)
     everything = lines["malicious"] + lines["problem"] + lines["safe"]
     if lines["malicious"]:
-        return _permission("ask" if attended else "deny", everything)
+        return _permission(on_malicious, everything)
     if lines["problem"] and attended:
         return _permission("ask", everything)
     return {"systemMessage": "\n".join(everything)}
@@ -253,7 +270,7 @@ def _safe_line(verdict: cache.CachedVerdict) -> str:
 
 
 def _malicious_line(verdict: cache.CachedVerdict) -> str:
-    claims = "; ".join(verdict.claims[:MAX_CLAIMS])
+    claims = "; ".join(claim[:MAX_CLAIM] for claim in verdict.claims[:MAX_CLAIMS])
     return (
         f"DoubleAgent found {verdict.name} {verdict.version} Malicious: "
         f"{verdict.explanation[:MAX_EXPLANATION]} Evidence: {claims}. "
@@ -263,9 +280,8 @@ def _malicious_line(verdict: cache.CachedVerdict) -> str:
 
 
 def _error_line(spec: PackageSpec, error: Exception) -> str:
-    if isinstance(error, registry.NotFound):
-        return f"DoubleAgent: {spec.name} was not found on npm/PyPI"
-    if isinstance(error, registry.Unsupported | PodmanUnavailable):
+    # These say which package, registry or setup step, and what to do.
+    if isinstance(error, registry.NotFound | registry.Unsupported | PodmanUnavailable):
         return f"DoubleAgent: {error}"
     return f"DoubleAgent could not check {spec.name}: {_short(error)}"
 
@@ -288,7 +304,7 @@ def check_package(spec: PackageSpec) -> cache.CachedVerdict:
     if problem:
         raise PodmanUnavailable(problem)
     attempts = check.judge(
-        [sample], "specialists", budget=0.5, fresh=False, out=sys.stderr
+        [sample], "specialists", budget=0.5, fresh=True, out=sys.stderr
     )
     if not attempts:
         raise NoVerdict("the agents gave no verdict (the budget guard stopped first)")
@@ -332,17 +348,14 @@ def _to_cached(sample: Sample, attempt: Attempt) -> cache.CachedVerdict:
 def _explain(attempt: Attempt) -> tuple[str, list[str]]:
     """The agents' words, unless a hard rule overrode their label: then the rules speak."""
     verdict = attempt.verdict
-    if verdict is None and not attempt.rules_fired:
+    if verdict is not None:
+        overruled = bool(attempt.rules_fired) and verdict.label != attempt.label_final
+        if not overruled:
+            return verdict.explanation, [finding.claim for finding in verdict.findings]
+    if not attempt.rules_fired:
         return "No explanation was given.", []
-    if verdict is None or (
-        attempt.rules_fired and verdict.label != attempt.label_final
-    ):
-        rules = ", ".join(
-            f"{rule} ({RULE_MEANINGS[rule]})" if rule in RULE_MEANINGS else rule
-            for rule in attempt.rules_fired
-        )
-        return (
-            f"A hard rule fired: {rules}.",
-            [],
-        )
-    return verdict.explanation, [finding.claim for finding in verdict.findings]
+    rules = ", ".join(
+        f"{rule} ({RULE_MEANINGS[rule]})" if rule in RULE_MEANINGS else rule
+        for rule in attempt.rules_fired
+    )
+    return f"A hard rule fired: {rules}.", []

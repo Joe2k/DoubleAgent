@@ -151,7 +151,7 @@ def test_unknown_package_asks_not_found():
 
     result = _decide("npm i nope", missing)
     assert _decision(result) == "ask"
-    assert "nope was not found on npm/PyPI" in _reason(result)
+    assert "DoubleAgent: nope not found on npm" in _reason(result)
 
 
 def test_podman_down_asks_fast_with_the_fix():
@@ -281,7 +281,7 @@ def test_a_miss_is_judged_saved_and_then_answered_from_the_cache(judged, tmp_pat
         "abc",
     )
     assert hook.check_package(SPEC) == first
-    assert judged == [("specialists", 0.5, False)]
+    assert judged == [("specialists", 0.5, True)]
 
 
 def test_a_changed_artifact_is_judged_again(judged, tmp_path):
@@ -493,6 +493,52 @@ def test_a_missing_podman_binary_says_to_install_it(fresh_preflight, monkeypatch
     problem = hook._podman_problem() or ""
     assert "podman is not installed or not on PATH" in problem
     assert "not running" not in problem
+
+
+def test_each_malicious_claim_is_cut():
+    long = _verdict("evil", label="Malicious").model_copy(
+        update={"claims": ["y" * 500]}
+    )
+    reason = _reason(_decide("npm i evil", lambda spec: long))
+    assert "y" * 120 in reason
+    assert "y" * 121 not in reason
+
+
+def test_not_found_uses_the_registry_text_for_a_removed_version():
+    def missing(spec):
+        raise registry.NotFound("axios@9.9.9 not found on npm")
+
+    assert "DoubleAgent: axios@9.9.9 not found on npm" in _reason(
+        _decide("npm i axios@9.9.9", missing)
+    )
+
+
+def test_a_requirements_file_gives_a_note_not_a_question():
+    never = lambda spec: pytest.fail("must not check")
+    for command in ("pip install -r req.txt", "pip install -c cons.txt"):
+        result = _decide(command, never)
+        assert list(result) == ["systemMessage"]
+    note = _decide("pip install -r req.txt", never)["systemMessage"]
+    assert note == (
+        "DoubleAgent did not check -r req.txt: "
+        "packages in a requirements file are not checked"
+    )
+
+
+def test_an_editable_install_still_asks():
+    assert _decision(_decide("pip install -e .", _by_name())) == "ask"
+
+
+def test_on_malicious_deny_denies_even_when_attended(monkeypatch):
+    monkeypatch.setenv("DOUBLEAGENT_ON_MALICIOUS", "deny")
+    result = _decide("npm i evil", lambda spec: _verdict("evil", label="Malicious"))
+    assert _decision(result) == "deny"
+
+
+def test_on_malicious_defaults_to_ask(monkeypatch):
+    monkeypatch.delenv("DOUBLEAGENT_ON_MALICIOUS", raising=False)
+    result = _decide("npm i evil", lambda spec: _verdict("evil", label="Malicious"))
+    assert _decision(result) == "ask"
 
 
 @pytest.fixture

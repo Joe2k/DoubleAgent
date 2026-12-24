@@ -2,10 +2,11 @@
 
 The checks run in a VM (a podman machine) that shares only the DoubleAgent data
 folder. The key file and the verdict cache stay outside it, so malware that escapes
-the container cannot read the key or forge a verdict.
+the container cannot read the key or change saved verdicts.
 """
 
 import getpass
+import io
 import json
 import os
 import platform
@@ -44,6 +45,9 @@ NOT_DEDICATED = (
     "data. Set DOUBLEAGENT_HOME to a dedicated folder, for example ~/.cache/doubleagent."
 )
 
+# What the data folder may already hold: what earlier DoubleAgent runs left there.
+DATA_ENTRIES = {"data", "runs", "tmp", "seccomp.json"}
+
 NO_KEY = "No key entered. Run setup again and paste your OpenRouter API key."
 # A setting line the way dotenv reads it: optional `export`, spaces around `=`.
 SETTING = re.compile(r"\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=")
@@ -75,6 +79,8 @@ def setup(
     skip_test: bool = False,
 ) -> int:
     """Run every step in order; the first failure stops with a fix. Returns the exit code."""
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)  # in order even through a pipe
     this_system = system()
     try:
         find_podman(this_system)
@@ -136,9 +142,15 @@ def check_data_folder() -> Path:
         cache.home().resolve(),
     ]
     exposes_secrets = any(path.is_relative_to(data) for path in protected)
-    if exposes_secrets or (data / "pyproject.toml").exists():
+    if exposes_secrets or _holds_other_files(data):
         raise SetupError(NOT_DEDICATED.format(path=data))
     return data
+
+
+def _holds_other_files(data: Path) -> bool:
+    if not data.is_dir():
+        return False
+    return any(entry.name not in DATA_ENTRIES for entry in data.iterdir())
 
 
 def create_data_folder(data: Path) -> None:

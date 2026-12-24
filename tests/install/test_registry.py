@@ -154,7 +154,28 @@ def test_npm_dist_tag(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "version", [">=1.0.0", "^1 || ^2", "1.x", "1.0.0 - 2.0.0", "nope"]
+    ("version", "expected"),
+    [
+        ("1", "1.9.1"),
+        ("1.x", "1.9.1"),
+        ("1.*", "1.9.1"),
+        ("1.2", "1.2.5"),
+        ("1.2.x", "1.2.5"),
+        (">=1.2.3", "2.0.1"),
+        (">=2.0.0", "2.0.1"),
+    ],
+)
+def test_npm_partial_versions_and_at_least_take_the_highest_match(
+    tmp_path: Path, version: str, expected: str
+):
+    versions = ["1.2.0", "1.2.5", "1.9.1", "2.0.1", "3.0.0-rc.1"]
+    pages = npm_pages(npm_meta(versions, latest="2.0.1"))
+    sample = fetch(PackageSpec("npm", "axios", version), tmp_path, fake_get(pages))
+    assert sample.version == expected
+
+
+@pytest.mark.parametrize(
+    "version", ["^1 || ^2", "1.0.0 - 2.0.0", ">=1.0.0 <2.0.0", "1.x.5", "nope"]
 )
 def test_npm_complex_range_asks_for_a_pin(tmp_path: Path, version: str):
     pages = npm_pages(npm_meta(["1.0.0"], latest="1.0.0"))
@@ -330,3 +351,12 @@ def test_failed_write_removes_the_temp_file(tmp_path: Path, monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
     assert list((tmp_path / "pypi").iterdir()) == []
+
+
+@pytest.mark.parametrize("missing", ["dist-tags", "versions"])
+def test_an_unpublished_npm_package_is_not_found(tmp_path: Path, missing: str):
+    meta = npm_meta(["1.0.0"], latest="1.0.0")
+    del meta[missing]
+    pages: dict = {f"{NPM_REGISTRY}/axios": meta}
+    with pytest.raises(NotFound, match="axios"):
+        fetch(PackageSpec("npm", "axios", None), tmp_path, fake_get(pages))

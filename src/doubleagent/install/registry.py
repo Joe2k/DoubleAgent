@@ -8,6 +8,7 @@ import re
 import tempfile
 import urllib.error
 import urllib.parse
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -25,12 +26,18 @@ _PYPI_SPEC = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?(.*)")
 _PLAIN_VERSION = re.compile(r"[\w.!+-]+")
 _NPM_PIN = re.compile(r"\d+\.\d+\.\d+(-[\w.-]+)?")
 _NPM_RANGE = re.compile(r"([\^~])(\d+)\.(\d+)\.(\d+)")
+# 18, 18.x, 18.*, 18.2, 18.2.x: the highest release starting with those numbers.
+_NPM_PARTIAL = re.compile(r"(\d+)(?:\.(\d+|[x*]))?(?:\.[x*])?")
+_NPM_AT_LEAST = re.compile(r">=\s*(\d+)\.(\d+)\.(\d+)")
 _NPM_RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _LINUX_WHEEL_ABI = re.compile(r"-(cp312-cp312|cp3\d+-abi3)-")
 _PURE_WHEEL = re.compile(r"-(py3|py2\.py3)-none-any\.whl$")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._@+-]")
 
 Triple = tuple[int, int, int]
+# The versions a range allows: from the first triple up to, not including, the second.
+# None as the second means no upper bound.
+Bounds = tuple[Triple, Triple | None]
 
 
 class NotFound(Exception):
@@ -92,6 +99,8 @@ def fetch(spec: PackageSpec, samples_dir: Path, get: Get = http_get) -> Sample:
 
 def _fetch_npm(spec: PackageSpec, samples_dir: Path, get: Get) -> Sample:
     meta = json.loads(get(f"{NPM_REGISTRY}/{urllib.parse.quote(spec.name, safe='@/')}"))
+    if "dist-tags" not in meta or "versions" not in meta:
+        raise NotFound(f"{spec.name} has no published versions on npm (unpublished?)")
     version = _checked_version(spec.name, _npm_version(spec, meta))
     if version not in meta["versions"]:
         raise NotFound(f"{spec.name}@{version} not found on npm")
@@ -117,34 +126,58 @@ def _npm_version(spec: PackageSpec, meta: dict) -> str:
         return tags["latest"]
     if _NPM_PIN.fullmatch(wanted):
         return wanted
-    simple_range = _NPM_RANGE.fullmatch(wanted)
-    if simple_range:
-        return _highest_npm_match(spec.name, wanted, simple_range, meta["versions"])
+    bounds = _npm_range_bounds(wanted)
+    if bounds:
+        return _highest_npm_match(spec.name, wanted, bounds, meta["versions"])
     if wanted in tags:
         return tags[wanted]
     raise Unsupported(
-        f"{spec.name}@{wanted} is not a version, tag, ^ or ~ range: pin a version to check it"
+        f"{spec.name}@{wanted} is not a version, tag or simple range: pin a version to check it"
     )
 
 
-def _highest_npm_match(
-    name: str, wanted: str, parts: re.Match[str], versions: dict
-) -> str:
-    operator, *numbers = parts.groups()
-    major, minor, patch = (int(n) for n in numbers)
-    lowest = (major, minor, patch)
+def _npm_range_bounds(wanted: str) -> Bounds | None:
+    """The bounds of ^1.2.3, ~1.2.3, 1, 1.x, 1.2, 1.2.x or >=1.2.3; None for anything else."""
+    caret_or_tilde = _NPM_RANGE.fullmatch(wanted)
+    if caret_or_tilde:
+        operator, *numbers = caret_or_tilde.groups()
+        return _caret_or_tilde_bounds(operator, _triple(numbers))
+    partial = _NPM_PARTIAL.fullmatch(wanted)
+    if partial:
+        major, minor = partial.groups()
+        if minor is None or not minor.isdigit():
+            return (int(major), 0, 0), (int(major) + 1, 0, 0)
+        return (int(major), int(minor), 0), (int(major), int(minor) + 1, 0)
+    at_least = _NPM_AT_LEAST.fullmatch(wanted)
+    if at_least:
+        return _triple(at_least.groups()), None
+    return None
+
+
+def _caret_or_tilde_bounds(operator: str, lowest: Triple) -> Bounds:
+    major, minor, patch = lowest
     if operator == "~":
-        below = (major, minor + 1, 0)
-    elif major > 0:
-        below = (major + 1, 0, 0)
-    elif minor > 0:
-        below = (0, minor + 1, 0)
-    else:
-        below = (0, 0, patch + 1)
+        return lowest, (major, minor + 1, 0)
+    if major > 0:
+        return lowest, (major + 1, 0, 0)
+    if minor > 0:
+        return lowest, (0, minor + 1, 0)
+    return lowest, (0, 0, patch + 1)
+
+
+def _triple(numbers: Sequence[str]) -> Triple:
+    major, minor, patch = (int(n) for n in numbers)
+    return major, minor, patch
+
+
+def _highest_npm_match(name: str, wanted: str, bounds: Bounds, versions: dict) -> str:
+    lowest, below = bounds
     matches = {
         triple: version
         for version in versions
-        if (triple := _release_triple(version)) and lowest <= triple < below
+        if (triple := _release_triple(version))
+        and lowest <= triple
+        and (below is None or triple < below)
     }
     if not matches:
         raise Unsupported(
@@ -156,10 +189,7 @@ def _highest_npm_match(
 def _release_triple(version: str) -> Triple | None:
     """(major, minor, patch) of a plain release, None for a prerelease."""
     found = _NPM_RELEASE.fullmatch(version)
-    if not found:
-        return None
-    major, minor, patch = (int(n) for n in found.groups())
-    return major, minor, patch
+    return _triple(found.groups()) if found else None
 
 
 def _fetch_pypi(spec: PackageSpec, samples_dir: Path, get: Get) -> Sample:

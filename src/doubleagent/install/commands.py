@@ -91,7 +91,7 @@ NPM_VALUE_FLAGS = NODE_VALUE_FLAGS | {"-w"}
 PYPI_VALUE_FLAGS = VALUE_FLAGS | {
     "-p", "-C", "--config-settings", "--log", "--proxy", "--retries", "--timeout",
     "--exists-action", "--trusted-host", "--cert", "--client-cert", "--cache-dir",
-    "--directory", "--project", "--config-file", "--color",
+    "--directory", "--project", "--config-file", "--color", "--index", "--default-index",
 }  # fmt: skip
 REQUIREMENTS_FILE = "a requirements file"
 CONSTRAINTS_FILE = "a constraints file"
@@ -115,9 +115,12 @@ EXTRA_PACKAGE_FLAGS = {"npm": set(), "pypi": UV_WITH_FLAGS}
 PACKAGE_LIST_COMMA = re.compile(r",(?![^\[]*\])")
 # uv run's own flags that take a value, besides pip's and uv's global ones.
 UV_RUN_VALUE_FLAGS = {
-    "--extra", "--group", "--package", "--env-file", "--with-requirements", "--index",
-    "--default-index",
-}  # fmt: skip
+    "--extra",
+    "--group",
+    "--package",
+    "--env-file",
+    "--with-requirements",
+}
 # Value flags whose value is a folder, a workspace or a setting, never a package.
 # -t is pip's --target; npm's -t is --tag, whose value is not a package either.
 NON_PACKAGE_VALUE_FLAGS = {
@@ -129,7 +132,14 @@ NON_PACKAGE_VALUE_FLAGS = {
 NPM_DEFAULT_REGISTRY = "https://registry.npmjs.org"
 PYPI_DEFAULT_INDEX = "https://pypi.org/simple"
 NPM_REGISTRY_FLAGS = {"--registry"}
-PIP_INDEX_FLAGS = {"--index-url", "-i", "--extra-index-url"}
+# pip's and uv's; uv's --index may be name=url.
+PIP_INDEX_FLAGS = {
+    "--index-url",
+    "-i",
+    "--extra-index-url",
+    "--index",
+    "--default-index",
+}
 NPM_ENV_NAMES = ["npm_config_registry", "NPM_CONFIG_REGISTRY"]
 PYPI_ENV_NAMES = [
     "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL",
@@ -698,6 +708,12 @@ def _pip_config_sources(env: Mapping[str, str]) -> list[Source]:
 
 def _first_custom(sources: list[Source], default: str) -> str | None:
     for where, url in sources:
-        if url.rstrip("/") != default:
+        if _index_url(url).rstrip("/") != default:
             return f"{where} points at {url}"
     return None
+
+
+def _index_url(value: str) -> str:
+    """The URL of a uv index given as name=url, as in --index corp=https://..."""
+    name, equals, url = value.partition("=")
+    return url if equals and "://" not in name else value

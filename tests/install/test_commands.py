@@ -542,3 +542,39 @@ def test_a_runner_package_flag_after_other_words_is_read(
     command: str, evil: PackageSpec
 ) -> None:
     assert evil in read(command).targets
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uvx --index https://r.example -w evil ruff",
+        "uvx --index corp=https://r.example --from evil ruff",
+        "uvx --default-index https://r.example ruff",
+        "uvx -i https://r.example ruff",
+        "uvx --extra-index-url https://r.example ruff",
+        "uv add --index https://r.example x",
+        "uv add --default-index=https://r.example x",
+        "uv pip install --index corp=https://r.example x",
+        "uv run --index https://r.example --with x s.py",
+        "uv tool install --index https://r.example black",
+        "uv tool run --default-index https://r.example ruff",
+    ],
+)
+def test_uv_index_flags_are_custom_registries(tmp_path: Path, command: str) -> None:
+    assert registry_reason(command, tmp_path, {}) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uvx ruff",
+        "uv add --index https://pypi.org/simple x",
+        "uv add --index pypi=https://pypi.org/simple/ x",
+    ],
+)
+def test_uv_default_index_is_not_custom(tmp_path: Path, command: str) -> None:
+    assert registry_reason(command, tmp_path, {}) is None
+
+
+def test_a_uv_index_url_is_not_read_as_the_package() -> None:
+    assert read("uvx --index https://r.example ruff").targets == [pypi("ruff")]

@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import os
 import subprocess
+import sys
 from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
@@ -144,6 +145,11 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args(argv)
+    if args.cmd == "check" and os.environ.get("PYTHONHASHSEED") != "0":
+        # Python only reads it at startup, so start this same command again. This comes
+        # before the .env files, which can set it too late to count.
+        os.environ["PYTHONHASHSEED"] = "0"
+        os.execv(sys.executable, sys.orig_argv)
     if args.cmd != "setup":
         # The user config holds CONTAINER_CONNECTION and DOUBLEAGENT_ARCH. Setup writes
         # it, and loading it first would keep an old key over the one it just saved.
@@ -237,10 +243,6 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     from doubleagent import check
     from doubleagent.install import registry
 
-    if os.environ.get("PYTHONHASHSEED") != "0":
-        parser.error(
-            "set PYTHONHASHSEED=0 first: PYTHONHASHSEED=0 uv run doubleagent check ..."
-        )
     try:
         check.run(args.names, args.arm, args.budget, args.fresh)
     except (ValueError, registry.NotFound, registry.Unsupported) as e:

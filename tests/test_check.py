@@ -1,3 +1,6 @@
+import os
+import sys
+
 import pytest
 
 from doubleagent.check import describe, find_samples
@@ -344,3 +347,25 @@ def test_the_cli_turns_registry_failures_into_a_clean_error(monkeypatch, capsys)
             main(["check", "npm:nope"])
         assert stop.value.code == 2
         assert str(error) in capsys.readouterr().err
+
+
+def test_the_check_command_sets_the_hash_seed_itself(monkeypatch):
+    """The hook tells people to run `doubleagent check ...`, so it must work as typed."""
+    from doubleagent import cli
+
+    class Restarted(Exception):
+        pass
+
+    def restart(program: str, args: list[str]) -> None:
+        assert (program, args) == (sys.executable, sys.orig_argv)
+        assert os.environ["PYTHONHASHSEED"] == "0"
+        raise Restarted
+
+    def dotenv_sets_it_too_late() -> None:
+        os.environ["PYTHONHASHSEED"] = "0"
+
+    monkeypatch.setenv("PYTHONHASHSEED", "1")
+    monkeypatch.setattr(cli, "load_env_files", dotenv_sets_it_too_late)
+    monkeypatch.setattr(os, "execv", restart)
+    with pytest.raises(Restarted):
+        cli.main(["check", "npm:axios"])

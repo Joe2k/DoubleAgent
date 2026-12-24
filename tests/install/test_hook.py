@@ -215,9 +215,15 @@ def _sample(sha256="abc") -> Sample:
     )
 
 
-def _attempt(label_final="Malicious", error=None) -> Attempt:
+def _attempt(
+    label_final="Malicious",
+    error=None,
+    label_raw=None,
+    rules_fired=(),
+    agents="Malicious",
+) -> Attempt:
     verdict = Verdict(
-        label="Malicious",
+        label=agents,
         confidence=0.9,
         findings=[
             Finding(claim="reads credentials", quote="q", ref_kind="trace", ref="run:1")
@@ -229,11 +235,11 @@ def _attempt(label_final="Malicious", error=None) -> Attempt:
         arm="specialists",
         repeat=0,
         label_true="Safe",
-        label_raw=label_final,
+        label_raw=label_raw or label_final,
         label_final=label_final,
         outcome="correct",
         verdict=verdict if label_final else None,
-        rules_fired=[],
+        rules_fired=list(rules_fired),
         requests=1,
         input_tokens=1,
         output_tokens=1,
@@ -297,24 +303,27 @@ def test_podman_down_raises_with_the_fix(judged, monkeypatch):
     assert judged == []
 
 
-def test_the_podman_preflight_runs_at_most_once(monkeypatch):
+@pytest.fixture
+def fresh_preflight():
+    hook._podman_problem.cache_clear()
+    yield
+    hook._podman_problem.cache_clear()
+
+
+def test_the_podman_preflight_runs_at_most_once(fresh_preflight, monkeypatch):
     runs = []
     monkeypatch.setattr(hook.subprocess, "run", lambda *a, **k: runs.append(a))
-    hook._podman_problem.cache_clear()
     assert hook._podman_problem() is None
     assert hook._podman_problem() is None
     assert len(runs) == 1
-    hook._podman_problem.cache_clear()
 
 
-def test_a_failed_preflight_names_the_fix(monkeypatch):
+def test_a_failed_preflight_names_the_fix(fresh_preflight, monkeypatch):
     def fail(*args, **kwargs):
         raise hook.subprocess.TimeoutExpired("podman", 10)
 
     monkeypatch.setattr(hook.subprocess, "run", fail)
-    hook._podman_problem.cache_clear()
     assert "podman machine start doubleagent" in (hook._podman_problem() or "")
-    hook._podman_problem.cache_clear()
 
 
 # main
@@ -351,3 +360,91 @@ def test_main_survives_an_unexpected_error(monkeypatch, capsys):
     captured = _run_main(monkeypatch, capsys, json.dumps(_event("npm i axios")))
     assert captured.out == ""
     assert "bug" in captured.err
+
+
+# fixes
+
+
+def test_a_hard_rule_replaces_the_agents_benign_explanation(judged, monkeypatch):
+    attempt = _attempt(
+        "Malicious", label_raw="Safe", rules_fired=["canary_exfil"], agents="Safe"
+    )
+    monkeypatch.setattr(hook.check, "judge", lambda *a, **k: [attempt])
+    verdict = hook.check_package(SPEC)
+    assert verdict.label == "Malicious"
+    assert verdict.explanation.startswith(
+        "A hard rule fired: canary_exfil (a planted fake secret reached the fake internet)."
+    )
+    assert verdict.claims == []
+
+
+def test_agreeing_agents_keep_their_own_explanation(judged, monkeypatch):
+    attempt = _attempt("Malicious", rules_fired=["canary_exfil"])
+    monkeypatch.setattr(hook.check, "judge", lambda *a, **k: [attempt])
+    verdict = hook.check_package(SPEC)
+    assert verdict.explanation == "Steals secrets."
+    assert verdict.claims == ["reads credentials"]
+
+
+def test_no_attempt_raises_a_readable_error(judged, monkeypatch):
+    monkeypatch.setattr(hook.check, "judge", lambda *a, **k: [])
+    with pytest.raises(hook.NoVerdict, match="no verdict"):
+        hook.check_package(SPEC)
+
+
+def test_out_of_time_names_every_remaining_target_including_unchecked():
+    ticks = iter([0, 0, 1000])
+    result = _decide(
+        "npm i axios lodash ./local-dir", _by_name(), now=lambda: next(ticks)
+    )
+    reason = _reason(result)
+    assert "ran out of time before checking lodash, ./local-dir" in reason
+
+
+def test_an_error_shows_only_a_short_first_line():
+    def long(spec):
+        raise RuntimeError("first line\nsecond line " + "x" * 500)
+
+    line = _reason(_decide("npm i axios", long))
+    assert "second line" not in line
+    assert len(line) < 250
+
+
+def test_an_error_without_a_message_shows_its_type():
+    def silent(spec):
+        raise KeyError()
+
+    assert "could not check axios: KeyError" in _reason(_decide("npm i axios", silent))
+
+
+def test_unsupported_shows_its_message():
+    def unsupported(spec):
+        raise registry.Unsupported("axios has no Linux build")
+
+    assert "axios has no Linux build" in _reason(_decide("npm i axios", unsupported))
+
+
+def test_unattended_unchecked_target_gives_only_a_note():
+    result = _decide("npm i axios ./local-dir", _by_name(), has_terminal=lambda: False)
+    assert list(result) == ["systemMessage"]
+    assert "could not check ./local-dir" in result["systemMessage"]
+
+
+def test_unattended_custom_registry_gives_only_a_note(monkeypatch):
+    monkeypatch.setattr(
+        hook.commands, "custom_registry", lambda c, cwd, env: "uses a private registry"
+    )
+    result = _decide("npm i axios", _by_name(), has_terminal=lambda: False)
+    assert list(result) == ["systemMessage"]
+    assert "uses a private registry" in result["systemMessage"]
+
+
+def test_main_keeps_stray_prints_out_of_the_json(monkeypatch, capsys):
+    def chatty(event, check_package):
+        print("stray")
+        return {"systemMessage": "ok"}
+
+    monkeypatch.setattr(hook, "decide", chatty)
+    captured = _run_main(monkeypatch, capsys, json.dumps(_event("npm i axios")))
+    assert json.loads(captured.out) == {"systemMessage": "ok"}
+    assert "stray" in captured.err

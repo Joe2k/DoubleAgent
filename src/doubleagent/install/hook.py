@@ -5,6 +5,7 @@ Exit status is always 0: a crash would only make Claude Code ask the user as usu
 but we would lose our message.
 """
 
+import contextlib
 import functools
 import json
 import os
@@ -12,8 +13,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from doubleagent import check, runtime
 from doubleagent.install import cache, commands, registry
@@ -26,6 +29,16 @@ BUDGET_S = 270
 PODMAN_FIX = "podman machine start doubleagent"
 MAX_EXPLANATION = 200
 MAX_CLAIMS = 3
+MAX_ERROR = 160
+RULE_MEANINGS = {
+    "canary_exfil": "a planted fake secret reached the fake internet",
+}
+
+
+@dataclass(frozen=True)
+class PackageResult:
+    severity: Literal["malicious", "problem", "safe"]
+    line: str
 
 
 class PodmanUnavailable(Exception):
@@ -40,7 +53,8 @@ def main() -> None:
     try:
         runtime.load_env_files()
         event = json.load(sys.stdin)
-        result = decide(event, check_package)
+        with contextlib.redirect_stdout(sys.stderr):  # only our JSON may reach stdout
+            result = decide(event, check_package)
     except json.JSONDecodeError:
         return
     except Exception as error:  # noqa: BLE001 - the hook must never crash
@@ -48,62 +62,6 @@ def main() -> None:
         return
     if result is not None:
         print(json.dumps(result))
-
-
-def decide(
-    event: dict,
-    check_package: Callable[[PackageSpec], cache.CachedVerdict],
-    now: Callable[[], float] = time.monotonic,
-    budget_s: float = BUDGET_S,
-    has_terminal: Callable[[], bool] | None = None,
-) -> dict | None:
-    """The JSON to print for this tool call, or None to print nothing."""
-    if event.get("tool_name") != "Bash":
-        return None
-    command = event.get("tool_input", {}).get("command", "")
-    found = commands.targets(command)
-    if not found:
-        return None
-    cwd = Path(event.get("cwd") or Path.cwd())
-    problems: list[str] = []
-    registry_reason = commands.custom_registry(command, cwd, os.environ)
-    if registry_reason:
-        problems.append(registry_reason)
-    malicious: list[str] = []
-    safe: list[str] = []
-    start = now()
-    for position, target in enumerate(found):
-        if isinstance(target, Unchecked):
-            problems.append(
-                f"DoubleAgent could not check {target.text}: {target.reason}"
-            )
-            continue
-        if now() - start > budget_s:
-            unchecked = [
-                _spec_text(t) for t in found[position:] if isinstance(t, PackageSpec)
-            ]
-            problems.append(
-                f"DoubleAgent ran out of time before checking {', '.join(unchecked)}"
-            )
-            break
-        try:
-            verdict = check_package(target)
-        except Exception as error:  # noqa: BLE001 - any failure is one package's error line
-            problems.append(_error_line(target, error))
-            continue
-        if verdict.label == "Malicious":
-            malicious.append(_malicious_line(verdict))
-        else:
-            safe.append(_safe_line(verdict))
-    if has_terminal is None:
-        has_terminal = _has_terminal
-    attended = not unattended(event, has_terminal)
-    return _combine(malicious, problems, safe, attended)
-
-
-def unattended(event: dict, has_terminal: Callable[[], bool]) -> bool:
-    """True when nobody can answer a permission prompt."""
-    return event.get("permission_mode") == "bypassPermissions" or not has_terminal()
 
 
 def _has_terminal() -> bool:
@@ -114,16 +72,85 @@ def _has_terminal() -> bool:
     return True
 
 
+def decide(
+    event: dict,
+    check_package: Callable[[PackageSpec], cache.CachedVerdict],
+    now: Callable[[], float] = time.monotonic,
+    budget_s: float = BUDGET_S,
+    has_terminal: Callable[[], bool] = _has_terminal,
+) -> dict | None:
+    """The JSON to print for this tool call, or None to print nothing."""
+    if event.get("tool_name") != "Bash":
+        return None
+    command = event.get("tool_input", {}).get("command", "")
+    found = commands.targets(command)
+    if not found:
+        return None
+    cwd = Path(event.get("cwd") or Path.cwd())
+    registry_reason = commands.custom_registry(command, cwd, os.environ)
+    results = _check_all(found, check_package, now, budget_s)
+    return _combine(results, registry_reason, not unattended(event, has_terminal))
+
+
+def _check_all(
+    found: list[PackageSpec | Unchecked],
+    check_package: Callable[[PackageSpec], cache.CachedVerdict],
+    now: Callable[[], float],
+    budget_s: float,
+) -> list[PackageResult]:
+    """One result per target, in order; stops asking the sandbox when time runs out."""
+    start = now()
+    results: list[PackageResult] = []
+    for position, target in enumerate(found):
+        if now() - start > budget_s:
+            remaining = ", ".join(_target_text(t) for t in found[position:])
+            results.append(
+                PackageResult(
+                    "problem",
+                    f"DoubleAgent ran out of time before checking {remaining}",
+                )
+            )
+            break
+        results.append(_check_one(target, check_package))
+    return results
+
+
+def _check_one(
+    target: PackageSpec | Unchecked,
+    check_package: Callable[[PackageSpec], cache.CachedVerdict],
+) -> PackageResult:
+    if isinstance(target, Unchecked):
+        line = f"DoubleAgent could not check {target.text}: {target.reason}"
+        return PackageResult("problem", line)
+    try:
+        verdict = check_package(target)
+    except Exception as error:  # noqa: BLE001 - any failure is one package's error line
+        return PackageResult("problem", _error_line(target, error))
+    if verdict.label == "Malicious":
+        return PackageResult("malicious", _malicious_line(verdict))
+    return PackageResult("safe", _safe_line(verdict))
+
+
+def unattended(event: dict, has_terminal: Callable[[], bool]) -> bool:
+    """True when nobody can answer a permission prompt."""
+    return event.get("permission_mode") == "bypassPermissions" or not has_terminal()
+
+
 def _combine(
-    malicious: list[str], problems: list[str], safe: list[str], attended: bool
+    results: list[PackageResult], registry_reason: str | None, attended: bool
 ) -> dict:
-    if malicious:
-        return _permission("ask" if attended else "deny", malicious + problems + safe)
-    if problems and attended:
-        return _permission("ask", problems + safe)
-    if problems:
-        return {"systemMessage": "\n".join(problems + safe)}
-    return {"systemMessage": "\n".join(safe)}
+    lines = {
+        severity: [r.line for r in results if r.severity == severity]
+        for severity in ("malicious", "problem", "safe")
+    }
+    if registry_reason:
+        lines["problem"].insert(0, registry_reason)
+    everything = lines["malicious"] + lines["problem"] + lines["safe"]
+    if lines["malicious"]:
+        return _permission("ask" if attended else "deny", everything)
+    if lines["problem"] and attended:
+        return _permission("ask", everything)
+    return {"systemMessage": "\n".join(everything)}
 
 
 def _permission(decision: str, lines: list[str]) -> dict:
@@ -136,11 +163,18 @@ def _permission(decision: str, lines: list[str]) -> dict:
     }
 
 
-def _spec_text(spec: PackageSpec) -> str:
-    if spec.version is None:
-        return spec.name
-    separator = "@" if spec.ecosystem == "npm" else "=="
-    return f"{spec.name}{separator}{spec.version}"
+def _target_text(target: PackageSpec | Unchecked) -> str:
+    if isinstance(target, Unchecked):
+        return target.text
+    if target.version is None:
+        return target.name
+    separator = "@" if target.ecosystem == "npm" else "=="
+    return f"{target.name}{separator}{target.version}"
+
+
+def _spec_text(ecosystem: str, name: str, version: str) -> str:
+    separator = "@" if ecosystem == "npm" else "=="
+    return f"{ecosystem}:{name}{separator}{version}"
 
 
 def _safe_line(verdict: cache.CachedVerdict) -> str:
@@ -151,13 +185,12 @@ def _safe_line(verdict: cache.CachedVerdict) -> str:
 
 
 def _malicious_line(verdict: cache.CachedVerdict) -> str:
-    separator = "@" if verdict.ecosystem == "npm" else "=="
     claims = "; ".join(verdict.claims[:MAX_CLAIMS])
     return (
         f"DoubleAgent found {verdict.name} {verdict.version} Malicious: "
         f"{verdict.explanation[:MAX_EXPLANATION]} Evidence: {claims}. "
         f"Reproduce: doubleagent check "
-        f"{verdict.ecosystem}:{verdict.name}{separator}{verdict.version}"
+        f"{_spec_text(verdict.ecosystem, verdict.name, verdict.version)}"
     )
 
 
@@ -166,7 +199,13 @@ def _error_line(spec: PackageSpec, error: Exception) -> str:
         return f"DoubleAgent: {spec.name} was not found on npm/PyPI"
     if isinstance(error, registry.Unsupported | PodmanUnavailable):
         return f"DoubleAgent: {error}"
-    return f"DoubleAgent could not check {spec.name}: {error}"
+    return f"DoubleAgent could not check {spec.name}: {_short(error)}"
+
+
+def _short(error: Exception) -> str:
+    lines = str(error).splitlines()
+    first_line = lines[0] if lines else ""
+    return (first_line or type(error).__name__)[:MAX_ERROR]
 
 
 def check_package(spec: PackageSpec) -> cache.CachedVerdict:
@@ -180,10 +219,12 @@ def check_package(spec: PackageSpec) -> cache.CachedVerdict:
     problem = _podman_problem()
     if problem:
         raise PodmanUnavailable(problem)
-    [attempt] = check.judge(
+    attempts = check.judge(
         [sample], "specialists", budget=0.5, fresh=False, out=sys.stderr
     )
-    verdict = _to_cached(sample, attempt)
+    if not attempts:
+        raise NoVerdict("the agents gave no verdict (the budget guard stopped first)")
+    verdict = _to_cached(sample, attempts[0])
     cache.save(verdict, cache.home())
     return verdict
 
@@ -201,7 +242,7 @@ def _podman_problem() -> str | None:
 def _to_cached(sample: Sample, attempt: Attempt) -> cache.CachedVerdict:
     if attempt.label_final is None:
         raise NoVerdict(attempt.error or "the agents gave no verdict")
-    verdict = attempt.verdict
+    explanation, claims = _explain(attempt)
     return cache.CachedVerdict(
         ecosystem=sample.ecosystem,
         name=sample.name,
@@ -209,7 +250,24 @@ def _to_cached(sample: Sample, attempt: Attempt) -> cache.CachedVerdict:
         sha256=sample.sha256,
         file=Path(sample.artifact).name,
         label=attempt.label_final,
-        explanation=verdict.explanation if verdict else ", ".join(attempt.rules_fired),
-        claims=[finding.claim for finding in verdict.findings] if verdict else [],
+        explanation=explanation,
+        claims=claims,
         checked_at=datetime.now(UTC).isoformat(),
     )
+
+
+def _explain(attempt: Attempt) -> tuple[str, list[str]]:
+    """The agents' words, unless a hard rule overrode their label: then the rules speak."""
+    verdict = attempt.verdict
+    if verdict is None or (
+        attempt.rules_fired and verdict.label != attempt.label_final
+    ):
+        rules = ", ".join(
+            f"{rule} ({RULE_MEANINGS[rule]})" if rule in RULE_MEANINGS else rule
+            for rule in attempt.rules_fired
+        )
+        return (
+            f"A hard rule fired: {rules}.",
+            [],
+        )
+    return verdict.explanation, [finding.claim for finding in verdict.findings]

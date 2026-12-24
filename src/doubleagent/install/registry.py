@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import json
+import os
 import re
+import tempfile
 import urllib.error
 import urllib.parse
 from dataclasses import dataclass
@@ -25,6 +27,7 @@ _NPM_PIN = re.compile(r"\d+\.\d+\.\d+(-[\w.-]+)?")
 _NPM_RANGE = re.compile(r"([\^~])(\d+)\.(\d+)\.(\d+)")
 _NPM_RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _LINUX_WHEEL_ABI = re.compile(r"-(cp312-cp312|cp3\d+-abi3)-")
+_PURE_WHEEL = re.compile(r"-(py3|py2\.py3)-none-any\.whl$")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._@+-]")
 
 Triple = tuple[int, int, int]
@@ -42,9 +45,8 @@ class Unsupported(Exception):
 class PackageSpec:
     ecosystem: Literal["npm", "pypi"]
     name: str
-    version: (
-        str | None
-    )  # the text the user gave: a pin, tag, range or specifier; None = latest
+    # What the user wrote: a pin, tag, range or specifier. None means the latest release.
+    version: str | None
 
 
 def parse_spec(text: str) -> PackageSpec:
@@ -90,10 +92,12 @@ def fetch(spec: PackageSpec, samples_dir: Path, get: Get = http_get) -> Sample:
 
 def _fetch_npm(spec: PackageSpec, samples_dir: Path, get: Get) -> Sample:
     meta = json.loads(get(f"{NPM_REGISTRY}/{urllib.parse.quote(spec.name, safe='@/')}"))
-    version = _npm_version(spec, meta)
+    version = _checked_version(spec.name, _npm_version(spec, meta))
     if version not in meta["versions"]:
         raise NotFound(f"{spec.name}@{version} not found on npm")
     dist = meta["versions"][version]["dist"]
+    if "integrity" not in dist:
+        raise Unsupported(f"{spec.name}@{version} has no sha512 integrity to verify")
     data = get(dist["tarball"])
     algorithm, _, expected = dist["integrity"].partition("-")
     digest = base64.b64encode(hashlib.sha512(data).digest()).decode()
@@ -106,6 +110,10 @@ def _npm_version(spec: PackageSpec, meta: dict) -> str:
     wanted = spec.version
     tags = meta["dist-tags"]
     if wanted is None:
+        if "latest" not in tags:
+            raise Unsupported(
+                f"{spec.name} has no latest version on npm: pin a version to check it"
+            )
         return tags["latest"]
     if _NPM_PIN.fullmatch(wanted):
         return wanted
@@ -156,7 +164,7 @@ def _release_triple(version: str) -> Triple | None:
 
 def _fetch_pypi(spec: PackageSpec, samples_dir: Path, get: Get) -> Sample:
     meta = json.loads(get(f"{PYPI}/{spec.name}/json"))
-    version = _pypi_version(spec, meta)
+    version = _checked_version(spec.name, _pypi_version(spec, meta))
     if version not in meta["releases"]:
         raise NotFound(f"{spec.name} {version} not found on PyPI")
     chosen = _pick_pypi_file(spec.name, version, meta["releases"][version])
@@ -172,37 +180,53 @@ def _pypi_version(spec: PackageSpec, meta: dict) -> str:
     wanted = spec.version
     if wanted is None:
         return meta["info"]["version"]
+    releases = _parsed_releases(meta["releases"])
     if _PLAIN_VERSION.fullmatch(wanted):
-        return wanted
+        return _release_key(releases, wanted)
     try:
         allowed = SpecifierSet(wanted)
     except InvalidSpecifier as error:
         raise Unsupported(
             f"{spec.name}{wanted} is not a version specifier: pin a version to check it"
         ) from error
-    matches = [
-        v
-        for v in _parsed_releases(meta["releases"])
-        if not v.is_prerelease and v in allowed
-    ]
+    matches = [v for v in releases if not v.is_prerelease and v in allowed]
     if not matches:
         raise Unsupported(f"no release of {spec.name} satisfies {wanted}")
-    return str(max(matches))
+    return releases[max(matches)]
 
 
-def _parsed_releases(releases: dict) -> list[Version]:
-    parsed = []
+def _release_key(releases: dict[Version, str], wanted: str) -> str:
+    """The registry's own key for the release equal to wanted (1.0.0 finds 1.0)."""
+    try:
+        return releases.get(Version(wanted), wanted)
+    except InvalidVersion:
+        return wanted
+
+
+def _parsed_releases(releases: dict) -> dict[Version, str]:
+    parsed = {}
     for text in releases:
         try:
-            parsed.append(Version(text))
+            parsed[Version(text)] = text
         except InvalidVersion:
             continue
     return parsed
 
 
+def _checked_version(name: str, version: str) -> str:
+    """Registry data is untrusted: the version ends up in a file name."""
+    if not _PLAIN_VERSION.fullmatch(version):
+        raise Unsupported(
+            f"{name}: the registry returned an unusable version {version!r}"
+        )
+    return version
+
+
 def _pick_pypi_file(name: str, version: str, files: list[dict]) -> dict:
     """A pure-Python wheel, else a Linux wheel for the sandbox's chip, else the source package."""
-    by_name = sorted(files, key=lambda f: f["filename"])
+    by_name = sorted(
+        (f for f in files if not f.get("yanked")), key=lambda f: f["filename"]
+    )
     platform = PIP_PLATFORM[arch()]
     for wanted in (_is_pure_wheel, lambda f: _is_linux_wheel(f, platform), _is_sdist):
         for candidate in by_name:
@@ -212,7 +236,7 @@ def _pick_pypi_file(name: str, version: str, files: list[dict]) -> dict:
 
 
 def _is_pure_wheel(filename: str) -> bool:
-    return filename.endswith("-none-any.whl")
+    return _PURE_WHEEL.search(filename) is not None
 
 
 def _is_linux_wheel(filename: str, platform: str) -> bool:
@@ -236,16 +260,27 @@ def _safe(name: str) -> str:
     return _UNSAFE_NAME.sub("_", name)
 
 
+def _write_atomically(path: Path, data: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        temporary.write(data)
+    try:
+        os.chmod(
+            temporary.name, 0o644
+        )  # mkstemp-style files are 0600; the sandbox reads this
+        os.replace(temporary.name, path)
+    except OSError:
+        os.unlink(temporary.name)
+        raise
+
+
 def _store_sample(
     spec: PackageSpec, version: str, extension: str, data: bytes, samples_dir: Path
 ) -> Sample:
-    sample_id = f"{spec.ecosystem}/{_safe(spec.name)}-{version}"
+    sample_id = f"{spec.ecosystem}/{_safe(spec.name)}-{_safe(version)}"
     artifact = sample_id + extension
     path = samples_dir / artifact
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(data)
-    temporary.replace(path)
+    _write_atomically(path, data)
     return Sample(
         id=sample_id,
         ecosystem=spec.ecosystem,

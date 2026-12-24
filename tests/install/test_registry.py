@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -237,3 +238,75 @@ def test_missing_package_raises_not_found(tmp_path: Path):
         fetch(PackageSpec("npm", "nope", None), tmp_path, fake_get({}))
     with pytest.raises(NotFound, match="nope not found on PyPI"):
         fetch(PackageSpec("pypi", "nope", None), tmp_path, fake_get({}))
+
+
+def test_hostile_registry_version_is_refused(tmp_path: Path):
+    samples = tmp_path / "samples"
+    meta = npm_meta(["1.0.0"], latest="../../x")
+    meta["versions"]["../../x"] = meta["versions"]["1.0.0"]
+    pages = npm_pages(meta)
+    pages["https://tarballs.test/../../x.tgz"] = TARBALL
+    with pytest.raises(Unsupported, match="unusable version"):
+        fetch(PackageSpec("npm", "axios", None), samples, fake_get(pages))
+
+    pypi = pypi_pages({"1.0": ["x-1.0-py3-none-any.whl"]}, name="x")
+    pypi[f"{PYPI}/x/json"]["info"]["version"] = "../../x"
+    with pytest.raises(Unsupported, match="unusable version"):
+        fetch(PackageSpec("pypi", "x", None), samples, fake_get(pypi))
+    assert not list(tmp_path.rglob("x*"))
+
+
+def test_hostile_name_stays_inside_samples_dir(tmp_path: Path):
+    samples = tmp_path / "samples"
+    name = "../../evil"
+    pages = {
+        f"{NPM_REGISTRY}/{urllib.parse.quote(name, safe='@/')}": npm_meta(
+            ["1.0.0"], latest="1.0.0"
+        ),
+        "https://tarballs.test/1.0.0.tgz": TARBALL,
+    }
+    sample = fetch(PackageSpec("npm", name, None), samples, fake_get(pages))
+    stored = (samples / sample.artifact).resolve()
+    assert stored.is_relative_to(samples.resolve())
+
+
+def test_npm_version_without_integrity_is_unsupported(tmp_path: Path):
+    meta = npm_meta(["1.0.0"], latest="1.0.0")
+    del meta["versions"]["1.0.0"]["dist"]["integrity"]
+    with pytest.raises(Unsupported, match="axios@1.0.0 has no sha512 integrity"):
+        fetch(PackageSpec("npm", "axios", None), tmp_path, fake_get(npm_pages(meta)))
+
+
+def test_npm_without_latest_tag_is_unsupported(tmp_path: Path):
+    meta = npm_meta(["1.0.0"], latest="1.0.0")
+    meta["dist-tags"] = {}
+    with pytest.raises(Unsupported, match="no latest version"):
+        fetch(PackageSpec("npm", "axios", None), tmp_path, fake_get(npm_pages(meta)))
+
+
+def test_pypi_pin_matches_an_equivalent_version(tmp_path: Path):
+    pages = pypi_pages({"1.0": ["x-1.0-py3-none-any.whl"]}, name="x")
+    sample = fetch(PackageSpec("pypi", "x", "1.0.0"), tmp_path, fake_get(pages))
+    assert sample.version == "1.0"
+
+
+def test_pypi_skips_yanked_files(tmp_path: Path):
+    pages = pypi_pages({"1.0": ["x-1.0-py3-none-any.whl", "x-1.0.tar.gz"]}, name="x")
+    pages[f"{PYPI}/x/json"]["releases"]["1.0"][0]["yanked"] = True
+    sample = fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
+    assert sample.artifact == "pypi/x-1.0.tar.gz"
+
+
+def test_pypi_pure_wheel_must_support_python_3(tmp_path: Path):
+    pages = pypi_pages({"1.0": ["x-1.0-py2-none-any.whl", "x-1.0.tar.gz"]}, name="x")
+    sample = fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
+    assert sample.artifact == "pypi/x-1.0.tar.gz"
+    pages = pypi_pages({"1.0": ["x-1.0-py2.py3-none-any.whl"]}, name="x")
+    sample = fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
+    assert sample.artifact == "pypi/x-1.0.whl"
+
+
+def test_store_leaves_no_temp_files(tmp_path: Path):
+    pages = pypi_pages({"1.0": ["x-1.0-py3-none-any.whl"]}, name="x")
+    fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
+    assert [p.name for p in (tmp_path / "pypi").iterdir()] == ["x-1.0.whl"]

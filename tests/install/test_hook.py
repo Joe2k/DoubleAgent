@@ -332,10 +332,14 @@ def test_a_failed_preflight_names_the_fix(fresh_preflight, monkeypatch):
 # main
 
 
-def _run_main(monkeypatch, capfd, stdin: str):
-    """main moves fd 1 and sys.stdout for good; capfd puts both back after the test."""
+def _prepare_main(monkeypatch, stdin: str) -> None:
     monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+
+
+def _run_main(monkeypatch, capfd, stdin: str):
+    """main moves fd 1 and sys.stdout for good; capfd puts both back after the test."""
+    _prepare_main(monkeypatch, stdin)
     hook.main()
     return capfd.readouterr()
 
@@ -613,8 +617,7 @@ def test_a_print_after_the_decision_cannot_reach_stdout(monkeypatch, capfd):
         return {"systemMessage": "ok"}
 
     monkeypatch.setattr(hook, "decide", decide_and_linger)
-    monkeypatch.setattr(hook.runtime, "load_env_files", lambda: None)
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_event("npm i axios"))))
+    _prepare_main(monkeypatch, json.dumps(_event("npm i axios")))
     hook.main()
     answered.set()
     lingering[0].join()

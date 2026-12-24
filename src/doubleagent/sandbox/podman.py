@@ -1,5 +1,6 @@
 """Rootless target and private sink lifecycle. Each context owns one network."""
 
+import os
 import shutil
 import subprocess
 import tarfile
@@ -11,10 +12,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from doubleagent.sandbox.arch import arch
 from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.sandbox.observed import require_rootless_podman
+from doubleagent.sandbox.paths import data_home, scratch_dir
 
 PACKAGE = Path(__file__).parent
+# `ulimit -f` counts 512-byte blocks: 131072 of them are 64 MiB, the same limit as --ulimit=fsize.
+FSIZE_BLOCKS = 131072
 TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
 EVIDENCE_BYTES = 64 * 1024 * 1024  # each phase's /out volume
@@ -57,14 +62,34 @@ def build_images() -> None:
     require_rootless_podman()
     for folder, image in (("image", TARGET), ("sink", SINK)):
         subprocess.run(
-            ["podman", "build", "--arch=arm64", "-t", image, str(PACKAGE / folder)],
+            ["podman", "build", f"--arch={arch()}", "-t", image, str(PACKAGE / folder)],
             check=True,
         )
 
 
+def seccomp_profile() -> Path:
+    """Copy the packaged profile into the data folder, which a podman machine VM can read."""
+    content = (PACKAGE / "image/seccomp.json").read_bytes()
+    staged = data_home() / "seccomp.json"
+    # Comparing the bytes also replaces a stale copy left by an older package version.
+    if staged.exists() and staged.read_bytes() == content:
+        return staged
+    # A private temp file per call, because sandboxes stage from many threads at once.
+    with tempfile.NamedTemporaryFile(dir=staged.parent, delete=False) as partial:
+        try:
+            partial.write(content)
+            partial.flush()
+            os.chmod(partial.name, 0o644)  # not secret; podman reads it inside the VM
+            os.replace(partial.name, staged)
+        except BaseException:
+            Path(partial.name).unlink(missing_ok=True)
+            raise
+    return staged
+
+
 def _hardening() -> list[str]:
     return [
-        "--arch=arm64",
+        f"--arch={arch()}",
         "--pull=never",
         "--http-proxy=false",
         "--userns=keep-id:uid=1000,gid=1000",
@@ -73,7 +98,7 @@ def _hardening() -> list[str]:
         "--read-only-tmpfs=false",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
-        f"--security-opt=seccomp={PACKAGE / 'image/seccomp.json'}",
+        f"--security-opt=seccomp={seccomp_profile()}",
         "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=256m,mode=1777",
         "--pids-limit=256",
         "--memory=1g",
@@ -91,7 +116,7 @@ def ensure_sink() -> Generator[SinkInfo]:
     token = uuid.uuid4().hex
     network = f"da-sbx-{token}"
     name = f"da-sink-{token}"
-    with tempfile.TemporaryDirectory(prefix="da-sink-") as directory:
+    with tempfile.TemporaryDirectory(prefix="da-sink-", dir=scratch_dir()) as directory:
         _podman("network", "create", "--internal", "--disable-dns", network)
         try:
             _podman(
@@ -272,15 +297,8 @@ def _execute(
             (out_dir / "stderr.log").open("wb") as stderr,
         ):
             proc = subprocess.run(
-                [
-                    "prlimit",
-                    "--fsize=67108864:67108864",
-                    "--",
-                    "podman",
-                    "start",
-                    "--attach",
-                    name,
-                ],
+                ["sh", "-c", f'ulimit -f {FSIZE_BLOCKS} && exec "$@"', "sh"]
+                + ["podman", "start", "--attach", name],
                 check=False,
                 timeout=timeout_s,
                 stdout=stdout,

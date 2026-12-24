@@ -20,6 +20,7 @@ them with `Runtime.invoke`; anything else bypasses the limits and accounting.
 """
 
 import asyncio
+import contextlib
 import functools
 import json
 import os
@@ -28,6 +29,7 @@ import time
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -191,7 +193,7 @@ class Runtime:
             self._cost_usd += cost
 
     def _openrouter_model(self, model_size: str) -> OpenRouterModel:
-        _load_dotenv_once()  # OPENROUTER_API_KEY, DOUBLEAGENT_MODEL_*
+        load_env_files()  # OPENROUTER_API_KEY, DOUBLEAGENT_MODEL_*
         model_id = (
             os.environ.get(f"DOUBLEAGENT_MODEL_{model_size.upper()}", "").strip()
             or MODELS[model_size]
@@ -313,9 +315,21 @@ class Runtime:
         return result
 
 
+def config_file() -> Path:
+    """User config written by `doubleagent setup`, for installs without a repo."""
+    config_home = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(config_home) / "doubleagent" / "env"
+
+
 @functools.cache
-def _load_dotenv_once() -> None:
-    load_dotenv()  # never overrides variables already in the environment
+def load_env_files() -> None:
+    """The repo .env and real environment variables win over the user config."""
+    load_dotenv()
+    path = config_file()
+    if path.is_file():
+        # Skipped: a missing key fails when the first model client is built.
+        with contextlib.suppress(OSError):
+            load_dotenv(path)
 
 
 class _UsageHookedClient(llm_compat.AsyncOpenAI):

@@ -1,0 +1,5 @@
+{
+  "name": "install-check",
+  "description": "Tries out npm and PyPI packages in a sandbox before Claude installs them",
+  "version": "0.1.0"
+}

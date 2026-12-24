@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PYTHONHASHSEED=0 doubleagent hook || echo '{\"systemMessage\": \"DoubleAgent could not run its install check, so this command was not checked. Run doubleagent setup, or reinstall with uv tool install.\"}'",
+            "timeout": 300,
+            "statusMessage": "DoubleAgent is checking the packages ..."
+          }
+        ]
+      }
+    ]
+  }
+}

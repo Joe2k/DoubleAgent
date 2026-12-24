@@ -848,3 +848,81 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - In that case the Code Analyst wrote refs as `source:src/utils/swap.js:3` and the evidence check dropped all ten of
   its findings, so no code evidence reached the Investigator in round 1. Without the `source:` prefix, 9 of the 10
   pass.
+
+## 2026-12-08 — `doubleagent check`
+
+- `doubleagent check <name>...` judges named packages with one arm (`--arm`, default specialists) on a throwaway
+  manifest and runs dir, so no saved verdict is reused. The sandbox run comes from the run cache unless `--fresh`.
+- Several names run one after another, so narration lines never mix and the harness budget guard can stop
+  between packages (`--budget`); a stop still prints the verdicts that finished.
+- It narrates from the outside, without changes to the agents: a Runtime subclass adds Strands hooks to every
+  agent (start, each tool call, what it hands on), a sandbox wrapper reports each run, and the harness's
+  `validate_findings` hook reports the final check. "Evidence check: keeps N of M" counts the findings in the
+  Investigator's prompt, for specialists and followups only (pipeline has no check before its Investigator).
+- Whether a run was reused is told by its time (under 1 s), not guessed in advance: a dev sample assumed cached
+  ran fresh for 12 s.
+- Live on dev and test samples, specialists answered right each time but once, when the Investigator returned no
+  valid Verdict (the same failure the test split shows about once in 300 attempts).
+
+## 2026-12-24 — Seccomp starts from podman's default allowlist
+
+- Our seccomp file was `defaultAction: SCMP_ACT_ALLOW` with one block rule, so it was looser than podman's own
+  profile. It is now podman's default allowlist (anything unlisted is refused) plus one `SCMP_ACT_ERRNO` rule that
+  blocks 17 calls, and rules for `clone` and `clone3` (last point below). The first version blocked nine
+  (`unshare`, `setns`, `mount`, `umount2`, `pivot_root`, `keyctl`, `add_key`, `request_key`, `bpf`).
+  `ptrace` and `process_vm_readv` stay allowed, so strace still works.
+- Source: `/usr/share/containers/seccomp.json` from `containers-common-0.69.2-1.fc45` in the `da` VM (podman 6.2.1),
+  the profile the project's podman actually uses. The file comes from the containers/common project, Apache-2.0;
+  JSON has no comments, so the license note lives here. Made by a one-off script: drop the nine names from every rule,
+  drop rules left empty, append the block rule. The fix in the last point added the other eight names and the
+  clone rules.
+- `tests/sandbox/test_seccomp.py` checks the default action, the blocks and strace's syscalls. The VM podman suite
+  (46 tests, real strace and sink runs) passes under the new profile. Recorded eval runs stay as they are.
+- Podman's profile allows `clone` and `clone3` unconditionally and the new mount calls, so a process could make a
+  user namespace and mount inside it, past the `unshare`/`mount` blocks. The block rule now also lists `fsopen`,
+  `fsconfig`, `fsmount`, `fspick`, `move_mount`, `open_tree`, `mount_setattr` and `umount`. `clone` is allowed only
+  when none of the `CLONE_NEW*` flags are set (the same filter Docker's default profile uses). `clone3` returns
+  ENOSYS, so glibc falls back to `clone`, whose flags the filter can read.
+
+## 2026-12-24 — Install check for Claude Code
+
+- A Claude Code plugin (`install-check`) that checks every npm or PyPI package Claude is about to install. A
+  PreToolUse hook on Bash runs `doubleagent hook`, which finds the packages in the command, runs each in the sandbox
+  and prints a decision: ask (with the evidence) for Malicious, a "looks safe, not a guarantee" note for Safe. It
+  never answers "allow", so the normal prompt still appears.
+- Design: runs on the user's machine with the user's OpenRouter key. The sandbox is a container inside a dedicated
+  podman VM (`doubleagent setup` builds it). Verdicts are cached by the artifact's sha256. Malicious asks when
+  someone can answer and blocks when unattended (no terminal, or bypass-permissions mode).
+- Shipped as `plugin/` plus a marketplace file at the repo root. The tool installs from git
+  (`uv tool install`), and the `lib/llm-compat` path dependency resolves in that install.
+- Verified: unit tests; the macOS VM spike, where a fresh check of `npm:ms@2.1.3` gave SAFE in 34 s for $0.007;
+  and an end-to-end run inside Claude Code (headless `claude -p` with `--plugin-dir`), where the hook ran and
+  checked `ms@2.1.2` fresh.
+- Final review fixes. The parser now reads installer flags before the install word, `timeout`, `xargs` and
+  `corepack` prefixes, and more runners (`uvx`, `uv tool`, `pipx run`, `npm exec`, `yarn dlx`, `bun x`). An
+  installer with an install word it cannot read is reported instead of passed. Custom registries also come from
+  `NAME=value` settings in front of the command, uv's index variables and the macOS pip config.
+- Each package check runs in a daemon thread bounded by the time left; a check that runs out of time is named, and
+  so is every package after it. No check starts after a Malicious verdict. The hook checks only through the
+  DoubleAgent VM (`CONTAINER_CONNECTION`), and `doubleagent check` loads the user config, so it does too.
+- Requirements and constraints files give a note, not a question. `DOUBLEAGENT_ON_MALICIOUS=deny` blocks Malicious
+  even when someone could answer. npm `18`, `4.x` and `>=1.2.3` resolve to the highest match. Setup refuses a data
+  folder that holds anything but DoubleAgent's own entries.
+- Second review round. pnpm's `-w` takes no value. An install word whose packages a value flag swallowed is
+  reported. `npm/yarn/pnpm/bun create X` and `npm init X` check `create-X`; `pnpx` is a runner; `uv run --with X`
+  checks X; `export NAME=value` counts for later segments; pip's `-C` takes a value. The hook moves stdout to
+  stderr for the whole process and writes its JSON to a saved copy, so a lingering check cannot reach stdout.
+- A check that runs out of time is not cleaned up when the hook exits (temp folder, VM containers and volumes).
+  `podman --connection doubleagent system prune` clears the leftovers.
+
+## 2026-12-24 — The sandbox runs under a podman machine VM
+
+- The install check runs podman in a VM that shares only the data folder. A spike on macOS found three blockers; with
+  them fixed, `doubleagent check npm:ms@2.1.3` ran end to end in the VM.
+- Seccomp profile: podman opens the path inside the VM, so `podman.seccomp_profile()` copies the packaged profile to
+  `<data folder>/seccomp.json` (atomic write, only when missing or different) and passes that path.
+- Mounted temp folders (sink logs, resolve, metadata and phase output) were under the OS temp dir, which the VM can't
+  see. They now live in `scratch_dir()` = `<data folder>/tmp`. `data_home()` moved to `sandbox/paths.py`; `runner`
+  still exports it.
+- `prlimit` is a Linux-only host tool. The 64 MiB file-size limit is now set by a `sh -c 'ulimit -f …'` wrapper
+  that then runs `podman start --attach`; same limit as before.

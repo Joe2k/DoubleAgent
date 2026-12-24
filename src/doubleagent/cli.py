@@ -2,10 +2,12 @@ import argparse
 import asyncio
 import os
 import subprocess
+import sys
 from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
 
+from doubleagent.runtime import load_env_files
 from doubleagent.sandbox import runner
 from doubleagent.sandbox.base import Sandbox
 from doubleagent.sandbox.fake import FakeSandbox
@@ -33,6 +35,46 @@ def main(argv: list[str] | None = None) -> None:
     )
     serve.add_argument("--samples-root", type=Path, default=runner.SAMPLES)
     serve.add_argument("--runs-root", type=Path, default=runner.RUNS)
+
+    check = sub.add_parser(
+        "check", help="judge named packages live with one arm and print each verdict"
+    )
+    check.add_argument(
+        "names",
+        nargs="+",
+        help="names, ids or registry packages, e.g. ppt-creator npm:axios@1.7.9",
+    )
+    check.add_argument(
+        "--arm",
+        default="specialists",
+        choices=["single_agent", "pipeline", "specialists", "followups"],
+    )
+    check.add_argument("--budget", type=float, default=0.5, help="USD cap")
+    check.add_argument(
+        "--fresh",
+        action="store_true",
+        help="run the sandbox again instead of using the recorded run",
+    )
+
+    sub.add_parser(
+        "hook",
+        help="Claude Code PreToolUse hook: read an event on stdin, check installs",
+    )
+
+    setup = sub.add_parser(
+        "setup", help="one-time setup: podman VM, image and OpenRouter key"
+    )
+    setup.add_argument(
+        "--skip-test",
+        action="store_true",
+        help="do not check a test package at the end",
+    )
+    setup.add_argument(
+        "--replace-key", action="store_true", help="ask for a new OpenRouter key"
+    )
+
+    saved = sub.add_parser("cache").add_subparsers(dest="cache_cmd", required=True)
+    saved.add_parser("clear", help="remove every saved package verdict")
 
     evaluate = sub.add_parser("eval").add_subparsers(dest="eval_cmd", required=True)
     run = evaluate.add_parser("run", help="run arms on a split, one JSON per attempt")
@@ -103,8 +145,34 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args(argv)
+    if args.cmd == "check" and os.environ.get("PYTHONHASHSEED") != "0":
+        # Python only reads it at startup, so start this same command again. This comes
+        # before the .env files, which can set it too late to count.
+        os.environ["PYTHONHASHSEED"] = "0"
+        os.execv(sys.executable, sys.orig_argv)
+    if args.cmd != "setup":
+        # The user config holds CONTAINER_CONNECTION and DOUBLEAGENT_ARCH. Setup writes
+        # it, and loading it first would keep an old key over the one it just saved.
+        load_env_files()
     if args.cmd == "data":
         _data(parser, args)
+        return
+    if args.cmd == "check":
+        _check(parser, args)
+        return
+    if args.cmd == "hook":
+        from doubleagent.install import hook
+
+        hook.main()
+        return
+    if args.cmd == "setup":
+        from doubleagent.install import setup as setup_command
+
+        raise SystemExit(
+            setup_command.setup(replace_key=args.replace_key, skip_test=args.skip_test)
+        )
+    if args.cmd == "cache":
+        _cache_clear()
         return
     if args.cmd == "eval" and args.eval_cmd == "report":
         _eval_report(parser, args)
@@ -169,6 +237,23 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         by_outcome[a.outcome] = by_outcome.get(a.outcome, 0) + 1
     cost = sum(a.cost_usd for a in attempts)
     print(f"{len(attempts)} attempts, ${cost:.2f}: {by_outcome}")
+
+
+def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    from doubleagent import check
+    from doubleagent.install import registry
+
+    try:
+        check.run(args.names, args.arm, args.budget, args.fresh)
+    except (ValueError, registry.NotFound, registry.Unsupported) as e:
+        parser.error(str(e))
+
+
+def _cache_clear() -> None:
+    from doubleagent.install import cache
+
+    count = cache.clear(cache.home())
+    print(f"Removed {count} saved verdict{'' if count == 1 else 's'}.")
 
 
 def _eval_report(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

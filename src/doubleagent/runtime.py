@@ -324,12 +324,12 @@ def config_file() -> Path:
 @functools.cache
 def load_env_files() -> None:
     """The repo .env and real environment variables win over the user config."""
-    load_dotenv()  # never overrides variables already in the environment
+    load_dotenv()
     path = config_file()
     if path.is_file():
-        # An unreadable config is skipped, not fatal: the key check reports it.
+        # Skipped: a missing key fails when the first model client is built.
         with contextlib.suppress(OSError):
-            load_dotenv(path, override=False)
+            load_dotenv(path)
 
 
 class _UsageHookedClient(llm_compat.AsyncOpenAI):

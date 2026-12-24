@@ -1,0 +1,5 @@
+{
+  "name": "install-check",
+  "description": "DoubleAgent checks every package Claude installs, on your machine",
+  "version": "0.1.0"
+}

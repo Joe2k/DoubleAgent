@@ -1,0 +1,11 @@
+{
+  "name": "doubleagent",
+  "owner": { "name": "DoubleAgent" },
+  "plugins": [
+    {
+      "name": "install-check",
+      "source": "./plugin",
+      "description": "Runs every npm and PyPI package Claude installs in a sandbox first"
+    }
+  ]
+}

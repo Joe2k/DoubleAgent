@@ -881,3 +881,17 @@ Four review rounds over the whole PR; each finding fixed with a test.
   `fsconfig`, `fsmount`, `fspick`, `move_mount`, `open_tree`, `mount_setattr` and `umount`. `clone` is allowed only
   when none of the `CLONE_NEW*` flags are set (the same filter Docker's default profile uses). `clone3` returns
   ENOSYS, so glibc falls back to `clone`, whose flags the filter can read.
+
+## 2026-12-24 — Install check for Claude Code
+
+- A Claude Code plugin (`install-check`) that checks every npm or PyPI package Claude is about to install. A
+  PreToolUse hook on Bash runs `doubleagent hook`, which finds the packages in the command, runs each in the sandbox
+  and prints a decision: ask (with the evidence) for Malicious, a "looks safe, not a guarantee" note for Safe. It
+  never answers "allow", so the normal prompt still appears.
+- Design: runs on the user's machine with the user's OpenRouter key. The sandbox is a container inside a dedicated
+  podman VM (`doubleagent setup` builds it). Verdicts are cached by the artifact's sha256. Malicious asks, it does
+  not deny, so the user decides.
+- Shipped as `plugin/` plus a marketplace file at the repo root. The tool installs from git
+  (`uv tool install`), and the `lib/llm-compat` path dependency resolves in that install.
+- Verified so far: unit tests, and the macOS VM spike, where a fresh check of `npm:ms@2.1.3` gave SAFE in 34 s for
+  $0.007. The end-to-end run inside Claude Code is still to do.

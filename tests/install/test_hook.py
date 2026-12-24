@@ -502,8 +502,8 @@ def test_each_malicious_claim_is_cut():
         update={"claims": ["y" * 500]}
     )
     reason = _reason(_decide("npm i evil", lambda spec: long))
-    assert "y" * 120 in reason
-    assert "y" * 121 not in reason
+    assert "y" * 119 + "…" in reason
+    assert "y" * 120 not in reason
 
 
 def test_not_found_uses_the_registry_text_for_a_removed_version():
@@ -630,3 +630,49 @@ def test_unchecked_targets_start_no_worker_thread(monkeypatch):
     monkeypatch.setattr(hook.threading, "Thread", lambda *a, **k: pytest.fail("thread"))
     result = _decide("npm i ./local", lambda spec: pytest.fail("checked"))
     assert "could not check ./local" in _reason(result)
+
+
+def test_shorten_cuts_at_a_space_and_marks_the_cut():
+    text = "alpha beta gamma delta"
+    assert hook._shorten(text, 13) == "alpha beta…"
+    assert hook._shorten(text, len(text)) == text
+    assert hook._shorten("short", 100) == "short"
+
+
+def test_malicious_line_cuts_long_text_at_words():
+    verdict = _verdict("evil", label="Malicious").model_copy(
+        update={"explanation": "word " * 100, "claims": ["claim " * 50]}
+    )
+    reason = hook._malicious_line(verdict)
+    explanation, rest = reason.split("Malicious: ")[1].split(" Evidence: ")
+    claim = rest.split(". Reproduce:")[0]
+    assert explanation.endswith("word…")
+    assert claim.endswith("claim…")
+
+
+def test_malicious_line_has_no_double_period():
+    verdict = _verdict("evil", label="Malicious").model_copy(
+        update={"explanation": "Bad.", "claims": ["It steals."]}
+    )
+    line = hook._malicious_line(verdict)
+    assert ".." not in line
+    assert "Malicious: Bad. Evidence: It steals. Reproduce:" in line
+
+
+def test_malicious_line_for_a_real_verdict_reads_cleanly():
+    verdict = _verdict("ppt-creator", "1.0.0", "Malicious").model_copy(
+        update={
+            "explanation": "The package has no PowerPoint functionality; instead its index.js gathers host fingerprinting data (install path, home directory, hostname, username, DNS servers, package.json) plus the contents of /etc/passwd and /etc/hosts, prints it to stdout, and POSTs it over HTTPS to a hard-coded domain.",
+            "claims": [
+                "The package defines a preinstall hook that runs index.js automatically on install, so the payload executes with no user action.",
+                "index.js builds a tracking blob collecting host identity and system files: package path, home directory, hostname, username, DNS servers and package.json.",
+                "It reads /etc/passwd and /etc/hosts from the victim machine to include in the exfiltrated payload.",
+            ],
+        }
+    )
+    line = hook._malicious_line(verdict)
+    assert ".." not in line
+    assert "with no user ;" not in line and "usern;" not in line
+    for piece in line.split(" Evidence: ")[1].split(". Reproduce:")[0].split("; "):
+        assert piece.endswith(("…", "action", "package.json", "payload"))
+    assert line.endswith("Reproduce: doubleagent check npm:ppt-creator@1.0.0")

@@ -36,6 +36,7 @@ MAX_EXPLANATION = 200
 MAX_CLAIMS = 3
 MAX_CLAIM = 120
 MAX_ERROR = 160
+ELLIPSIS = "…"
 RULE_MEANINGS = {
     "canary_exfil": "a planted fake secret reached the fake internet",
 }
@@ -263,13 +264,28 @@ def _safe_line(verdict: cache.CachedVerdict) -> str:
 
 
 def _malicious_line(verdict: cache.CachedVerdict) -> str:
-    claims = "; ".join(claim[:MAX_CLAIM] for claim in verdict.claims[:MAX_CLAIMS])
+    explanation = _shorten(verdict.explanation.rstrip("."), MAX_EXPLANATION)
+    if not explanation.endswith(ELLIPSIS):
+        explanation += "."
+    claims = "; ".join(
+        _shorten(claim.rstrip("."), MAX_CLAIM) for claim in verdict.claims[:MAX_CLAIMS]
+    )
     return (
         f"DoubleAgent found {verdict.name} {verdict.version} Malicious: "
-        f"{verdict.explanation[:MAX_EXPLANATION]} Evidence: {claims}. "
+        f"{explanation} Evidence: {claims}. "
         f"Reproduce: doubleagent check "
         f"{_spec_text(verdict.ecosystem, verdict.name, verdict.version)}"
     )
+
+
+def _shorten(text: str, limit: int) -> str:
+    """At most `limit` characters, cut at a space, with an ellipsis if cut."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:") + ELLIPSIS
 
 
 def _error_line(spec: PackageSpec, error: Exception) -> str:

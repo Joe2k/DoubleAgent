@@ -116,6 +116,14 @@ CASES = [
     ("{ npm i x; }", [npm("x")]),
     ("if true; then npm i x; fi", [npm("x")]),
     ("for a in b; do pip install y; done", [pypi("y")]),
+    ("sudo -E npm i x", [npm("x")]),
+    ("sudo -H pip install y", [pypi("y")]),
+    ("sudo -u root npm i x", [npm("x")]),
+    ("env -i npm i x", [npm("x")]),
+    ("env -u FOO npm i x", [npm("x")]),
+    ("bash -lc 'npm i x'", [npm("x")]),
+    ('sh -ec "pip install y"', [pypi("y")]),
+    ("npm i '' y", [Unchecked("", "could not read this package name"), npm("y")]),
 ]
 
 

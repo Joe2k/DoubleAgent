@@ -21,6 +21,13 @@ COMMAND_PREFIXES = {
     "if", "elif", "then", "do", "else", "while", "until",
 }  # fmt: skip
 
+# Prefix flags that take a value; other flags after a prefix are skipped alone.
+PREFIX_VALUE_FLAGS = {
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-U"},
+    "env": {"-u", "-C"},
+}
+SHELL_COMMAND_FLAGS = re.compile(r"-[A-Za-z]*c")
+
 # Flags that are followed by a value we must not mistake for a package.
 VALUE_FLAGS = {
     "-i", "--index-url", "--extra-index-url", "--registry", "--target", "-t",
@@ -136,8 +143,10 @@ def _scan_segment(words: list[str]) -> list[_Install | Unchecked]:
         return []
     if words[0] == "eval":
         return [Unchecked(shlex.join(words), UNREADABLE_COMMAND)]
-    if words[0] in SHELLS and "-c" in words[1:-1]:
-        return _scan(words[words.index("-c") + 1])
+    if words[0] in SHELLS:
+        for position, word in enumerate(words[1:-1], start=1):
+            if SHELL_COMMAND_FLAGS.fullmatch(word):
+                return _scan(words[position + 1])
     install = _find_install(words)
     return [install] if install else []
 
@@ -160,12 +169,19 @@ def _split_segments(line: str) -> list[list[str]]:
 
 
 def _is_operator(token: str, punctuation: str) -> bool:
-    return all(char in punctuation for char in token)
+    return bool(token) and all(char in punctuation for char in token)
 
 
 def _strip_prefixes(words: list[str]) -> list[str]:
     while words and (words[0] in COMMAND_PREFIXES or ASSIGNMENT.match(words[0])):
-        words = words[1:]
+        prefix, words = words[0], words[1:]
+        words = _skip_flags(words, PREFIX_VALUE_FLAGS.get(prefix, set()))
+    return words
+
+
+def _skip_flags(words: list[str], value_flags: set[str]) -> list[str]:
+    while words and words[0].startswith("-"):
+        words = words[2:] if words[0] in value_flags else words[1:]
     return words
 
 

@@ -17,8 +17,18 @@ from doubleagent.sandbox import canaries, podman, staging
 from doubleagent.sandbox.base import refuse_sandbox_env
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
-SAMPLES = Path(__file__).parents[3] / "data" / "samples"
-RUNS = Path(__file__).parents[3] / "runs" / "sandbox"
+
+def data_home(repo: Path = Path(__file__).parents[3]) -> Path:
+    if os.environ.get("DOUBLEAGENT_HOME"):
+        return Path(os.environ["DOUBLEAGENT_HOME"])
+    if (repo / "pyproject.toml").exists():
+        return repo
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return cache_root / "doubleagent"
+
+
+SAMPLES = data_home() / "data" / "samples"
+RUNS = data_home() / "runs" / "sandbox"
 DEPS = RUNS.parent / "deps"
 _IMAGE = "localhost/doubleagent-target:latest"
 _MAX_ARTIFACT = 96 * 1024 * 1024

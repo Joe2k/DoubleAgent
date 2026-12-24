@@ -866,3 +866,15 @@ Four review rounds over the whole PR; each finding fixed with a test.
   `fsconfig`, `fsmount`, `fspick`, `move_mount`, `open_tree`, `mount_setattr` and `umount`. `clone` is allowed only
   when none of the `CLONE_NEW*` flags are set (the same filter Docker's default profile uses). `clone3` returns
   ENOSYS, so glibc falls back to `clone`, whose flags the filter can read.
+
+## 2026-12-24 — The sandbox runs under a podman machine VM
+
+- The install check runs podman in a VM that shares only the data folder. A spike on macOS found three blockers; with
+  them fixed, `doubleagent check npm:ms@2.1.3` ran end to end in the VM.
+- Seccomp profile: podman opens the path inside the VM, so `podman.seccomp_profile()` copies the packaged profile to
+  `<data folder>/seccomp.json` (atomic write, only when missing or different) and passes that path.
+- Mounted temp folders (sink logs, resolve, metadata and phase output) were under the OS temp dir, which the VM can't
+  see. They now live in `scratch_dir()` = `<data folder>/tmp`. `data_home()` moved to `sandbox/paths.py`; `runner`
+  still exports it.
+- `prlimit` is a Linux-only host tool. The 64 MiB file-size limit is now set in the child with
+  `resource.setrlimit` (`preexec_fn`) before `podman start --attach`; same limit as before.

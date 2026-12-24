@@ -1,5 +1,7 @@
 """Rootless target and private sink lifecycle. Each context owns one network."""
 
+import os
+import resource
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +16,7 @@ from pathlib import Path
 from doubleagent.sandbox.arch import arch
 from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.sandbox.observed import require_rootless_podman
+from doubleagent.sandbox.paths import data_home, scratch_dir
 
 PACKAGE = Path(__file__).parent
 TARGET = "localhost/doubleagent-target:latest"
@@ -63,6 +66,24 @@ def build_images() -> None:
         )
 
 
+def seccomp_profile() -> Path:
+    """Copy the packaged profile into the data folder, which a podman machine VM can read."""
+    packaged = PACKAGE / "image/seccomp.json"
+    staged = data_home() / "seccomp.json"
+    content = packaged.read_bytes()
+    if not staged.exists() or staged.read_bytes() != content:
+        partial = staged.with_name(f"seccomp.json.{os.getpid()}.part")
+        partial.write_bytes(content)
+        partial.replace(staged)
+    return staged
+
+
+def _limit_file_size() -> None:
+    """Runs in the child before podman starts: no file written by it or its children may pass 64 MiB."""
+    limit = 64 * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+
 def _hardening() -> list[str]:
     return [
         f"--arch={arch()}",
@@ -74,7 +95,7 @@ def _hardening() -> list[str]:
         "--read-only-tmpfs=false",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
-        f"--security-opt=seccomp={PACKAGE / 'image/seccomp.json'}",
+        f"--security-opt=seccomp={seccomp_profile()}",
         "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=256m,mode=1777",
         "--pids-limit=256",
         "--memory=1g",
@@ -92,7 +113,7 @@ def ensure_sink() -> Generator[SinkInfo]:
     token = uuid.uuid4().hex
     network = f"da-sbx-{token}"
     name = f"da-sink-{token}"
-    with tempfile.TemporaryDirectory(prefix="da-sink-") as directory:
+    with tempfile.TemporaryDirectory(prefix="da-sink-", dir=scratch_dir()) as directory:
         _podman("network", "create", "--internal", "--disable-dns", network)
         try:
             _podman(
@@ -273,15 +294,8 @@ def _execute(
             (out_dir / "stderr.log").open("wb") as stderr,
         ):
             proc = subprocess.run(
-                [
-                    "prlimit",
-                    "--fsize=67108864:67108864",
-                    "--",
-                    "podman",
-                    "start",
-                    "--attach",
-                    name,
-                ],
+                ["podman", "start", "--attach", name],
+                preexec_fn=_limit_file_size,
                 check=False,
                 timeout=timeout_s,
                 stdout=stdout,

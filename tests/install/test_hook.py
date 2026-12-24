@@ -643,6 +643,10 @@ def test_shorten_keeps_a_word_that_ends_at_the_boundary():
     assert hook._shorten("alpha beta gamma", 11) == "alpha beta…"
 
 
+def test_shorten_drops_punctuation_before_the_ellipsis():
+    assert hook._shorten("with no user, more text", 14) == "with no user…"
+
+
 def test_malicious_line_cuts_long_text_at_words():
     verdict = _verdict("evil", label="Malicious").model_copy(
         update={"explanation": "word " * 100, "claims": ["claim " * 50]}

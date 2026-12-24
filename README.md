@@ -31,7 +31,9 @@ after another.
 ## Check installs in Claude Code
 
 Every npm or PyPI package Claude installs is first run in a container inside a local VM. If the agents judge it
-Malicious, Claude asks you before installing and shows the evidence.
+Malicious, Claude asks you before installing and shows the evidence. In unattended runs (no terminal, or
+bypass-permissions mode) it blocks the install instead. If a check fails (podman down, no key, out of time), Claude
+asks, or in unattended runs only shows a note.
 
 You need macOS, or Linux with KVM, plus podman and an OpenRouter key. A new package version costs about $0.01 on
 your key. Nothing is sent to us.
@@ -46,9 +48,10 @@ doubleagent setup
 The first two run in your shell, the last two inside Claude Code. `doubleagent setup` makes a dedicated podman
 machine, builds the sandbox image and saves your key to `~/.config/doubleagent/env`.
 
-What is checked: the packages named in the install command. What is not: their dependencies, and lockfile installs
-(`npm ci`, `pip install -r`). Local paths, git URLs and custom registries are not checked either, and for those
-three Claude asks you.
+What is checked: the packages named in the install command, not their dependencies. Installs that name no package
+(`npm install`, `npm ci`, `pip install` alone) pass with no check and no message. Things the hook cannot read or
+check make Claude ask: `pip install -r/-c/-e`, local paths, tarballs, URLs, git URLs, npm aliases, custom
+registries, and commands it cannot parse.
 
 The packages are real and may be malware. They run on your machine, inside the container, inside the VM. The check
 lowers the risk but is not a guarantee: malware can hide during the run, or talk the agents into Safe.
@@ -66,8 +69,8 @@ src/doubleagent/
   sandbox/     Sandbox protocol, FakeSandbox, MCP server (run_sample, search_trace, ...)
   agents/      Strands agents: pipeline, specialists, followups
   eval/        dataset, baselines, runner, analysis
-plugin/        Claude Code plugin: hooks/hooks.json runs `doubleagent hook` before each Bash command
-.claude-plugin/marketplace.json   marketplace "doubleagent" listing the plugin
+plugin/        Claude Code plugin; its hook runs `doubleagent hook` before each Bash command
+.claude-plugin/  marketplace.json: the "doubleagent" marketplace that lists the plugin
 lib/llm-compat/  course LLM record/replay library (path dependency)
 tests/
 ```

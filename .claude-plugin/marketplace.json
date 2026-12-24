@@ -1,5 +1,6 @@
 {
   "name": "doubleagent",
+  "description": "DoubleAgent plugins for Claude Code",
   "owner": { "name": "DoubleAgent" },
   "plugins": [
     {

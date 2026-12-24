@@ -1,7 +1,6 @@
 """Rootless target and private sink lifecycle. Each context owns one network."""
 
 import os
-import resource
 import shutil
 import subprocess
 import tarfile
@@ -19,6 +18,8 @@ from doubleagent.sandbox.observed import require_rootless_podman
 from doubleagent.sandbox.paths import data_home, scratch_dir
 
 PACKAGE = Path(__file__).parent
+# `ulimit -f` counts 512-byte blocks: 131072 of them are 64 MiB, the same limit as --ulimit=fsize.
+FSIZE_BLOCKS = 131072
 TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
 EVIDENCE_BYTES = 64 * 1024 * 1024  # each phase's /out volume
@@ -68,20 +69,21 @@ def build_images() -> None:
 
 def seccomp_profile() -> Path:
     """Copy the packaged profile into the data folder, which a podman machine VM can read."""
-    packaged = PACKAGE / "image/seccomp.json"
+    content = (PACKAGE / "image/seccomp.json").read_bytes()
     staged = data_home() / "seccomp.json"
-    content = packaged.read_bytes()
-    if not staged.exists() or staged.read_bytes() != content:
-        partial = staged.with_name(f"seccomp.json.{os.getpid()}.part")
-        partial.write_bytes(content)
-        partial.replace(staged)
+    # Comparing the bytes also replaces a stale copy left by an older package version.
+    if staged.exists() and staged.read_bytes() == content:
+        return staged
+    # A private temp file per call, because sandboxes stage from many threads at once.
+    with tempfile.NamedTemporaryFile(dir=staged.parent, delete=False) as partial:
+        try:
+            partial.write(content)
+            partial.flush()
+            os.replace(partial.name, staged)
+        except BaseException:
+            Path(partial.name).unlink(missing_ok=True)
+            raise
     return staged
-
-
-def _limit_file_size() -> None:
-    """Runs in the child before podman starts: no file written by it or its children may pass 64 MiB."""
-    limit = 64 * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
 
 def _hardening() -> list[str]:
@@ -294,8 +296,8 @@ def _execute(
             (out_dir / "stderr.log").open("wb") as stderr,
         ):
             proc = subprocess.run(
-                ["podman", "start", "--attach", name],
-                preexec_fn=_limit_file_size,
+                ["sh", "-c", f'ulimit -f {FSIZE_BLOCKS} && exec "$@"', "sh"]
+                + ["podman", "start", "--attach", name],
                 check=False,
                 timeout=timeout_s,
                 stdout=stdout,

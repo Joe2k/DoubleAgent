@@ -1,6 +1,8 @@
 import asyncio
 import dataclasses
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -16,6 +18,7 @@ from doubleagent.runtime import (
     FakeModel,
     InvalidOutput,
     Runtime,
+    load_env_files,
 )
 from doubleagent.schemas import Verdict
 
@@ -403,3 +406,36 @@ def test_model_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert rt._openrouter_model("large").config["model_id"] == MODELS["large"]
     assert rt.models_used == {"openai/gpt-oss-safeguard-20b", MODELS["large"]}
+
+
+SETTING = "DOUBLEAGENT_TEST_SETTING"
+
+
+@pytest.fixture
+def user_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    # load_dotenv writes straight into os.environ; set-then-delete makes
+    # monkeypatch remember and undo whatever it adds.
+    monkeypatch.setenv(SETTING, "")
+    monkeypatch.delenv(SETTING)
+    config = tmp_path / "doubleagent" / "env"
+    config.parent.mkdir()
+    config.write_text(f"{SETTING}=from-config\n")
+    load_env_files.cache_clear()
+    yield
+    load_env_files.cache_clear()
+
+
+@pytest.mark.usefixtures("user_config")
+def test_user_config_file_is_loaded() -> None:
+    load_env_files()
+    assert os.environ[SETTING] == "from-config"
+
+
+@pytest.mark.usefixtures("user_config")
+def test_user_config_file_does_not_override_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(SETTING, "already-set")
+    load_env_files()
+    assert os.environ[SETTING] == "already-set"

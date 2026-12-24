@@ -28,6 +28,7 @@ import time
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -313,9 +314,17 @@ class Runtime:
         return result
 
 
+def config_file() -> Path:
+    """User config written by `doubleagent setup`, for installs without a repo."""
+    config_home = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(config_home) / "doubleagent" / "env"
+
+
 @functools.cache
 def load_env_files() -> None:
     load_dotenv()  # never overrides variables already in the environment
+    if config_file().is_file():
+        load_dotenv(config_file(), override=False)
 
 
 class _UsageHookedClient(llm_compat.AsyncOpenAI):

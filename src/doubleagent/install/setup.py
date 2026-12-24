@@ -45,8 +45,9 @@ NOT_DEDICATED = (
     "data. Set DOUBLEAGENT_HOME to a dedicated folder, for example ~/.cache/doubleagent."
 )
 
-# What the data folder may already hold: what earlier DoubleAgent runs left there.
-DATA_ENTRIES = {"data", "runs", "tmp", "seccomp.json"}
+# What the data folder may already hold: what earlier DoubleAgent runs left there,
+# and the file macOS Finder adds to folders it shows.
+DATA_ENTRIES = {"data", "runs", "tmp", "seccomp.json", ".DS_Store"}
 
 NO_KEY = "No key entered. Run setup again and paste your OpenRouter API key."
 # A setting line the way dotenv reads it: optional `export`, spaces around `=`.

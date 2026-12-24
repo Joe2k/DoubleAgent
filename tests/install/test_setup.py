@@ -548,7 +548,9 @@ def test_every_line_prints_in_order_through_a_pipe(world, monkeypatch):
     assert piped.line_buffering
 
 
-@pytest.mark.parametrize("entries", [[], ["data", "runs", "tmp", "seccomp.json"]])
+@pytest.mark.parametrize(
+    "entries", [[], ["data", "runs", "tmp", "seccomp.json"], [".DS_Store"]]
+)
 def test_an_empty_or_doubleagent_data_folder_is_accepted(world, entries):
     world.data.mkdir()
     for name in entries:

@@ -1,5 +1,6 @@
 """Find the packages a shell command would install, and whether it uses a custom registry."""
 
+import configparser
 import re
 import shlex
 from collections.abc import Mapping
@@ -12,12 +13,21 @@ NODE_INSTALLERS = {"npm", "pnpm", "yarn", "bun"}
 NODE_INSTALL_WORDS = {"install", "i", "add"}
 NODE_RUNNERS = {"npx", "bunx"}
 PYTHON_INSTALLERS = {"pip", "pip3"}
+SHELLS = {"bash", "sh", "zsh", "dash"}
+
+# Words that only introduce the real command.
+COMMAND_PREFIXES = {
+    "sudo", "env", "time", "nohup", "command", "exec", "!", "{",
+    "if", "elif", "then", "do", "else", "while", "until",
+}  # fmt: skip
 
 # Flags that are followed by a value we must not mistake for a package.
 VALUE_FLAGS = {
     "-i", "--index-url", "--extra-index-url", "--registry", "--target", "-t",
     "--prefix", "--python", "--save-prefix", "--tag",
 }  # fmt: skip
+# Where npm-family tools run or which workspace they use; pip's -c and -C mean other things.
+NODE_VALUE_FLAGS = VALUE_FLAGS | {"-w", "--workspace", "--filter", "-C", "--dir"}
 # Flags whose value is a file or path we cannot check, with what to call it.
 FILE_FLAGS = {
     "-r": "a requirements file",
@@ -28,17 +38,24 @@ FILE_FLAGS = {
     "--editable": "an editable install",
 }
 PACKAGE_FLAGS = {"-p", "--package"}
-REGISTRY_FLAGS = {"--registry", "--index-url", "-i", "--extra-index-url"}
-REGISTRY_ENV_NAMES = [
-    "npm_config_registry",
-    "NPM_CONFIG_REGISTRY",
-    "PIP_INDEX_URL",
-    "PIP_EXTRA_INDEX_URL",
-]
+
+NPM_DEFAULT_REGISTRY = "https://registry.npmjs.org"
+PYPI_DEFAULT_INDEX = "https://pypi.org/simple"
+NPM_REGISTRY_FLAGS = {"--registry"}
+PIP_INDEX_FLAGS = {"--index-url", "-i", "--extra-index-url"}
+NPM_ENV_NAMES = ["npm_config_registry", "NPM_CONFIG_REGISTRY"]
+PIP_ENV_NAMES = ["PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"]
 NPMRC_KEY = re.compile(r"(@[^:]+:)?registry")
-PIP_CONFIG_KEYS = {"index-url", "extra-index-url"}
-SEPARATORS = {"&&", "||", ";", "|"}
+PIP_CONFIG_SECTIONS = ["global", "install"]
+PIP_CONFIG_KEYS = ["index-url", "extra-index-url"]
+UNREADABLE_NPMRC = (OSError, UnicodeDecodeError)
+UNREADABLE_PIP_CONFIG = (configparser.Error, UnicodeDecodeError)
+
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+UNREADABLE_COMMAND = "could not read this command"
+
+# A reason and where it came from: (what set it, the registry URL).
+Source = tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -64,53 +81,90 @@ def targets(command: str) -> list[PackageSpec | Unchecked]:
     for item in _scan(command):
         if isinstance(item, Unchecked):
             found.append(item)
-        elif item.is_runner:
-            found.extend(_runner_targets(item))
         else:
-            found.extend(_install_targets(item))
+            found.extend(_read_targets(item))
     return found
 
 
 def custom_registry(command: str, cwd: Path, env: Mapping[str, str]) -> str | None:
     """Why the command may not install from the public registry, or None."""
-    if not targets(command):
-        return None
-    return (
-        _registry_in_command(command)
-        or _registry_in_env(env)
-        or _registry_in_files(cwd, env)
-    )
+    installs = [item for item in _scan(command) if isinstance(item, _Install)]
+    installs = [install for install in installs if _read_targets(install)]
+    npm_args = [
+        arg
+        for install in installs
+        if install.ecosystem == "npm"
+        for arg in install.args
+    ]
+    pip_args = [
+        arg
+        for install in installs
+        if install.ecosystem == "pypi"
+        for arg in install.args
+    ]
+    if npm_args:
+        sources = _flag_sources(npm_args, NPM_REGISTRY_FLAGS)
+        sources += _env_sources(env, NPM_ENV_NAMES) + _npmrc_sources(cwd, env)
+        reason = _first_custom(sources, NPM_DEFAULT_REGISTRY)
+        if reason:
+            return reason
+    if pip_args:
+        sources = _flag_sources(pip_args, PIP_INDEX_FLAGS)
+        sources += _env_sources(env, PIP_ENV_NAMES) + _pip_config_sources(env)
+        return _first_custom(sources, PYPI_DEFAULT_INDEX)
+    return None
 
 
 def _scan(command: str) -> list[_Install | Unchecked]:
     found: list[_Install | Unchecked] = []
     for line in command.splitlines():
+        if "$(" in line or "`" in line:
+            found.append(Unchecked(line, UNREADABLE_COMMAND))
+            continue
         try:
             segments = _split_segments(line)
         except ValueError:
-            found.append(Unchecked(line, "could not read this command"))
+            found.append(Unchecked(line, UNREADABLE_COMMAND))
             continue
         for words in segments:
-            install = _find_install(_strip_prefixes(words))
-            if install:
-                found.append(install)
+            found.extend(_scan_segment(_strip_prefixes(words)))
     return found
+
+
+def _scan_segment(words: list[str]) -> list[_Install | Unchecked]:
+    if not words:
+        return []
+    if words[0] == "eval":
+        return [Unchecked(shlex.join(words), UNREADABLE_COMMAND)]
+    if words[0] in SHELLS and "-c" in words[1:-1]:
+        return _scan(words[words.index("-c") + 1])
+    install = _find_install(words)
+    return [install] if install else []
 
 
 def _split_segments(line: str) -> list[list[str]]:
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     segments: list[list[str]] = [[]]
-    for token in lexer:
-        if token in SEPARATORS:
-            segments.append([])
-        else:
+    tokens = iter(lexer)
+    for token in tokens:
+        if not _is_operator(token, lexer.punctuation_chars):
             segments[-1].append(token)
+        elif "<" in token or ">" in token:
+            next(tokens, None)  # the file or descriptor it redirects to
+            if segments[-1] and segments[-1][-1].isdigit():
+                segments[-1].pop()  # the descriptor it redirects from, as in 2>
+        else:
+            segments.append([])
     return segments
 
 
+def _is_operator(token: str, punctuation: str) -> bool:
+    return all(char in punctuation for char in token)
+
+
 def _strip_prefixes(words: list[str]) -> list[str]:
-    while words and (words[0] == "sudo" or ASSIGNMENT.match(words[0])):
+    while words and (words[0] in COMMAND_PREFIXES or ASSIGNMENT.match(words[0])):
         words = words[1:]
     return words
 
@@ -143,15 +197,24 @@ def _find_python_install(program: str, rest: list[str]) -> _Install | None:
     return None
 
 
-def _install_targets(install: _Install) -> list[PackageSpec | Unchecked]:
+def _read_targets(install: _Install) -> list[PackageSpec | Unchecked]:
+    value_flags = NODE_VALUE_FLAGS if install.ecosystem == "npm" else VALUE_FLAGS
+    if install.is_runner:
+        return _runner_targets(install, value_flags)
+    return _install_targets(install, value_flags)
+
+
+def _install_targets(
+    install: _Install, value_flags: set[str]
+) -> list[PackageSpec | Unchecked]:
     found: list[PackageSpec | Unchecked] = []
     args = iter(install.args)
     for arg in args:
         flag, _, inline_value = arg.partition("=")
         if flag in FILE_FLAGS:
             value = inline_value or next(args, "")
-            found.append(Unchecked(f"{flag} {value}", FILE_FLAGS[flag]))
-        elif flag in VALUE_FLAGS:
+            found.append(Unchecked(f"{flag} {value}".strip(), FILE_FLAGS[flag]))
+        elif flag in value_flags:
             if not inline_value:
                 next(args, None)
         elif not arg.startswith("-"):
@@ -159,7 +222,9 @@ def _install_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     return found
 
 
-def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
+def _runner_targets(
+    install: _Install, value_flags: set[str]
+) -> list[PackageSpec | Unchecked]:
     named: list[str] = []
     first_positional: str | None = None
     args = iter(install.args)
@@ -167,7 +232,7 @@ def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
         flag, _, inline_value = arg.partition("=")
         if flag in PACKAGE_FLAGS:
             named.append(inline_value or next(args, ""))
-        elif flag in VALUE_FLAGS:
+        elif flag in value_flags:
             if not inline_value:
                 next(args, None)
         elif not arg.startswith("-") and first_positional is None:
@@ -204,46 +269,64 @@ def _unchecked_reason(ecosystem: str, arg: str) -> str | None:
     return None
 
 
-def _registry_in_command(command: str) -> str | None:
-    for item in _scan(command):
-        if isinstance(item, Unchecked):
-            continue
-        for arg in item.args:
-            flag = arg.partition("=")[0]
-            if flag in REGISTRY_FLAGS:
-                return f"the command sets {flag}"
-    return None
+def _flag_sources(args: list[str], flags: set[str]) -> list[Source]:
+    found: list[Source] = []
+    remaining = iter(args)
+    for arg in remaining:
+        flag, _, value = arg.partition("=")
+        if flag in flags:
+            found.append((f"the command's {flag}", value or next(remaining, "")))
+    return found
 
 
-def _registry_in_env(env: Mapping[str, str]) -> str | None:
-    for name in REGISTRY_ENV_NAMES:
-        if env.get(name):
-            return f"{name} is set"
-    return None
+def _env_sources(env: Mapping[str, str], names: list[str]) -> list[Source]:
+    return [(name, env[name]) for name in names if env.get(name)]
 
 
-def _registry_in_files(cwd: Path, env: Mapping[str, str]) -> str | None:
-    home = Path(env["HOME"]) if env.get("HOME") else None
-    npmrcs = [cwd / ".npmrc"] + ([home / ".npmrc"] if home else [])
-    for path in npmrcs:
-        if any(NPMRC_KEY.fullmatch(key) for key in _config_keys(path)):
-            return f"{path} sets a registry"
-    pip_configs = [Path(env["PIP_CONFIG_FILE"])] if env.get("PIP_CONFIG_FILE") else []
-    if home:
-        pip_configs += [
-            home / ".config" / "pip" / "pip.conf",
-            home / ".pip" / "pip.conf",
-        ]
-    for path in pip_configs:
-        if PIP_CONFIG_KEYS & set(_config_keys(path)):
-            return f"{path} sets a package index"
-    return None
+def _npmrc_sources(cwd: Path, env: Mapping[str, str]) -> list[Source]:
+    paths = [cwd / ".npmrc"]
+    if env.get("HOME"):
+        paths.append(Path(env["HOME"]) / ".npmrc")
+    found: list[Source] = []
+    for path in paths:
+        for key, value in _key_values(path):
+            if NPMRC_KEY.fullmatch(key):
+                found.append((str(path), value))
+    return found
 
 
-def _config_keys(path: Path) -> list[str]:
-    """The `key` of every `key=value` line; a missing or unreadable file has none."""
+def _key_values(path: Path) -> list[tuple[str, str]]:
+    """The `key=value` lines of a file; a missing or unreadable file has none."""
     try:
         lines = path.read_text().splitlines()
-    except OSError, UnicodeDecodeError:
+    except UNREADABLE_NPMRC:
         return []
-    return [line.partition("=")[0].strip() for line in lines if "=" in line]
+    pairs = [line.partition("=") for line in lines if "=" in line]
+    return [(key.strip(), value.strip()) for key, _, value in pairs]
+
+
+def _pip_config_sources(env: Mapping[str, str]) -> list[Source]:
+    paths = [Path(env["PIP_CONFIG_FILE"])] if env.get("PIP_CONFIG_FILE") else []
+    if env.get("HOME"):
+        home = Path(env["HOME"])
+        paths += [home / ".config" / "pip" / "pip.conf", home / ".pip" / "pip.conf"]
+    found: list[Source] = []
+    for path in paths:
+        config = configparser.ConfigParser(interpolation=None)
+        try:
+            config.read(path)  # a missing file is skipped without an error
+        except UNREADABLE_PIP_CONFIG:
+            continue
+        for section in PIP_CONFIG_SECTIONS:
+            for key in PIP_CONFIG_KEYS:
+                # extra-index-url may list several URLs.
+                for url in config.get(section, key, fallback="").split():
+                    found.append((str(path), url))
+    return found
+
+
+def _first_custom(sources: list[Source], default: str) -> str | None:
+    for where, url in sources:
+        if url.rstrip("/") != default:
+            return f"{where} points at {url}"
+    return None

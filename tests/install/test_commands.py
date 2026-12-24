@@ -81,6 +81,41 @@ CASES = [
         "npm install 'unterminated",
         [Unchecked("npm install 'unterminated", "could not read this command")],
     ),
+    ("npm i x 2>&1", [npm("x")]),
+    ("npm i x > log.txt", [npm("x")]),
+    ("npm i x >> a.log", [npm("x")]),
+    ("npm i x 2> err.log", [npm("x")]),
+    ("npm i x 2>/dev/null", [npm("x")]),
+    ("npm i x &> out", [npm("x")]),
+    ("npm i x < in.txt", [npm("x")]),
+    ("npm i x &", [npm("x")]),
+    ("npm i x 2>&1 | tail", [npm("x")]),
+    ("npm i -w web x", [npm("x")]),
+    ("npm i --workspace web x", [npm("x")]),
+    ("pnpm add --filter web x", [npm("x")]),
+    ("pnpm add -C web x", [npm("x")]),
+    ("pnpm add --dir web x", [npm("x")]),
+    (
+        "pip install -c cons.txt -r",
+        [
+            Unchecked("-c cons.txt", "a constraints file"),
+            Unchecked("-r", "a requirements file"),
+        ],
+    ),
+    ("bash -c 'npm i x'", [npm("x")]),
+    ('sh -c "pip install y"', [pypi("y")]),
+    ("$(npm i x)", [Unchecked("$(npm i x)", "could not read this command")]),
+    ("`npm i x`", [Unchecked("`npm i x`", "could not read this command")]),
+    ("eval npm i x", [Unchecked("eval npm i x", "could not read this command")]),
+    ("env FOO=1 npm i x", [npm("x")]),
+    ("time npm i x", [npm("x")]),
+    ("nohup npm i x", [npm("x")]),
+    ("command npm i x", [npm("x")]),
+    ("exec npm i x", [npm("x")]),
+    ("(npm i x)", [npm("x")]),
+    ("{ npm i x; }", [npm("x")]),
+    ("if true; then npm i x; fi", [npm("x")]),
+    ("for a in b; do pip install y; done", [pypi("y")]),
 ]
 
 
@@ -110,16 +145,16 @@ def test_custom_registry_in_command(tmp_path: Path, command: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "command"),
     [
-        "npm_config_registry",
-        "NPM_CONFIG_REGISTRY",
-        "PIP_INDEX_URL",
-        "PIP_EXTRA_INDEX_URL",
+        ("npm_config_registry", "npm i x"),
+        ("NPM_CONFIG_REGISTRY", "npm i x"),
+        ("PIP_INDEX_URL", "pip install x"),
+        ("PIP_EXTRA_INDEX_URL", "pip install x"),
     ],
 )
-def test_custom_registry_in_env(tmp_path: Path, name: str) -> None:
-    assert custom_registry("npm i x", tmp_path, {name: "https://r.example"}) is not None
+def test_custom_registry_in_env(tmp_path: Path, name: str, command: str) -> None:
+    assert custom_registry(command, tmp_path, {name: "https://r.example"}) is not None
 
 
 @pytest.mark.parametrize(
@@ -167,3 +202,48 @@ def test_custom_registry_ignored_without_install(tmp_path: Path) -> None:
     env = {"PIP_INDEX_URL": "https://r.example"}
     assert custom_registry("ls", tmp_path, env) is None
     assert custom_registry("npm install", tmp_path, env) is None
+
+
+def test_registry_sources_match_the_ecosystem(tmp_path: Path) -> None:
+    (tmp_path / ".npmrc").write_text("registry=https://corp.example\n")
+    env = {"PIP_INDEX_URL": "https://corp.example", "HOME": str(tmp_path)}
+    assert custom_registry("pip install x", tmp_path, {"HOME": str(tmp_path)}) is None
+    assert (
+        custom_registry("npm i x", tmp_path, {"PIP_INDEX_URL": "https://c"}) is not None
+    )
+    assert (
+        custom_registry("npm i y", tmp_path / "other", {"PIP_INDEX_URL": "https://c"})
+        is None
+    )
+    assert custom_registry("pip install x", tmp_path, env) is not None
+
+
+@pytest.mark.parametrize(
+    "url", ["https://registry.npmjs.org", "https://registry.npmjs.org/"]
+)
+def test_default_npm_registry_is_not_custom(tmp_path: Path, url: str) -> None:
+    (tmp_path / ".npmrc").write_text(f"registry={url}\n")
+    assert custom_registry("npm i x", tmp_path, {}) is None
+    assert custom_registry(f"npm i --registry {url} x", tmp_path, {}) is None
+
+
+@pytest.mark.parametrize("url", ["https://pypi.org/simple", "https://pypi.org/simple/"])
+def test_default_pypi_index_is_not_custom(tmp_path: Path, url: str) -> None:
+    assert custom_registry("pip install x", tmp_path, {"PIP_INDEX_URL": url}) is None
+    assert custom_registry(f"pip install -i {url} x", tmp_path, {}) is None
+
+
+def test_pip_config_colon_and_install_section(tmp_path: Path) -> None:
+    conf = tmp_path / "pip.conf"
+    conf.write_text("[install]\nindex-url : https://corp.example\n")
+    assert (
+        custom_registry("pip install x", tmp_path, {"PIP_CONFIG_FILE": str(conf)})
+        is not None
+    )
+
+
+def test_custom_registry_inside_bash_c(tmp_path: Path) -> None:
+    assert (
+        custom_registry("bash -c 'pip install -i https://c x'", tmp_path, {})
+        is not None
+    )

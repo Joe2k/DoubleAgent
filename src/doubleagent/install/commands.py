@@ -17,15 +17,26 @@ SHELLS = {"bash", "sh", "zsh", "dash"}
 
 # Words that only introduce the real command.
 COMMAND_PREFIXES = {
-    "sudo", "env", "time", "nohup", "command", "exec", "!", "{",
+    "sudo", "env", "nice", "time", "nohup", "command", "exec", "!", "{",
     "if", "elif", "then", "do", "else", "while", "until",
 }  # fmt: skip
 
 # Prefix flags that take a value; other flags after a prefix are skipped alone.
 PREFIX_VALUE_FLAGS = {
-    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-U"},
-    "env": {"-u", "-C"},
-}
+    "sudo": {
+        "-u", "-g", "-C", "-D", "-h", "-p", "-U",
+        "--user", "--group", "--chdir", "--host", "--prompt", "--close-from", "--other-user",
+    },
+    "env": {"-u", "-C", "--unset", "--chdir"},
+    "nice": {"-n", "--adjustment"},
+    "exec": {"-a"},
+}  # fmt: skip
+# Prefixes whose command we must not lose: if no installer is found behind one that
+# still mentions an installer, we report it instead of passing it.
+WRAPPERS = {"sudo", "env", "nice", "nohup", "time", "command", "exec"}
+INSTALLER_NAMES = {
+    "npm", "pnpm", "yarn", "bun", "npx", "bunx", "pip", "pip3", "python", "python3", "uv", "pipx",
+}  # fmt: skip
 SHELL_COMMAND_FLAGS = re.compile(r"-[A-Za-z]*c")
 
 # Flags that are followed by a value we must not mistake for a package.
@@ -134,7 +145,15 @@ def _scan(command: str) -> list[_Install | Unchecked]:
             found.append(Unchecked(line, UNREADABLE_COMMAND))
             continue
         for words in segments:
-            found.extend(_scan_segment(_strip_prefixes(words)))
+            found.extend(_scan_words(words))
+    return found
+
+
+def _scan_words(words: list[str]) -> list[_Install | Unchecked]:
+    stripped = _strip_prefixes(words)
+    found = _scan_segment(stripped)
+    if not found and words and words[0] in WRAPPERS and INSTALLER_NAMES & set(stripped):
+        return [Unchecked(shlex.join(words), UNREADABLE_COMMAND)]
     return found
 
 
@@ -181,8 +200,15 @@ def _strip_prefixes(words: list[str]) -> list[str]:
 
 def _skip_flags(words: list[str], value_flags: set[str]) -> list[str]:
     while words and words[0].startswith("-"):
-        words = words[2:] if words[0] in value_flags else words[1:]
+        words = words[2:] if _takes_value(words[0], value_flags) else words[1:]
     return words
+
+
+def _takes_value(flag: str, value_flags: set[str]) -> bool:
+    if flag.startswith("--"):
+        return flag in value_flags
+    # A short cluster such as -Hu takes its value for the last letter.
+    return len(flag) > 1 and f"-{flag[-1]}" in value_flags
 
 
 def _find_install(words: list[str]) -> _Install | None:

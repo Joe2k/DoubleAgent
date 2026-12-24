@@ -124,6 +124,23 @@ CASES = [
     ("bash -lc 'npm i x'", [npm("x")]),
     ('sh -ec "pip install y"', [pypi("y")]),
     ("npm i '' y", [Unchecked("", "could not read this package name"), npm("y")]),
+    ("sudo --user root npm i x", [npm("x")]),
+    ("sudo --group wheel npm i x", [npm("x")]),
+    ("sudo --user=root npm i x", [npm("x")]),
+    ("env --unset FOO npm i x", [npm("x")]),
+    ("sudo -Hu root npm i x", [npm("x")]),
+    ("env -iu FOO npm i x", [npm("x")]),
+    ("nice -n 10 npm i x", [npm("x")]),
+    ("nice --adjustment=5 npm i x", [npm("x")]),
+    ("exec -a foo npm i x", [npm("x")]),
+    (
+        "sudo --weird-flag value npm i x",
+        [Unchecked("sudo --weird-flag value npm i x", "could not read this command")],
+    ),
+    (
+        "sudo echo npm install x",
+        [Unchecked("sudo echo npm install x", "could not read this command")],
+    ),
 ]
 
 

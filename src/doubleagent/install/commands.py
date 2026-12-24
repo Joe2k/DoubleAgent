@@ -8,6 +8,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from doubleagent.install.registry import PackageSpec, parse_spec
 
 NODE_INSTALLERS = {"npm", "pnpm", "yarn", "bun"}
@@ -156,6 +158,11 @@ PIP_CONFIG_SECTIONS = ["global", "install"]
 PIP_CONFIG_KEYS = ["index-url", "extra-index-url"]
 
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# claude mcp add's flags that take a value. -e takes several, as in -e A=1 B=2.
+MCP_ENV_FLAGS = {"-e", "--env"}
+MCP_VALUE_FLAGS = MCP_ENV_FLAGS | {
+    "-s", "--scope", "-t", "--transport", "-H", "--header", "--callback-port", "--client-id",
+}  # fmt: skip
 UNREADABLE_COMMAND = "could not read this command"
 
 # A reason and where it came from: (what set it, the registry URL).
@@ -185,6 +192,18 @@ class _Install:
     env: dict[str, str] = field(default_factory=dict)
     # The segment it came from, to name it when it cannot be read.
     segment: str = ""
+
+
+class _McpServer(BaseModel):
+    """The JSON of claude mcp add-json. A remote server has a url instead of a command."""
+
+    command: str | None = None
+    args: list[str] = []
+    env: dict[str, str] = {}
+
+    @property
+    def command_line(self) -> list[str]:
+        return [self.command, *self.args] if self.command else []
 
 
 @dataclass(frozen=True)
@@ -287,8 +306,48 @@ def _installs_in_program(words: list[str]) -> list[_Install | Unchecked]:
         for position, word in enumerate(words[1:-1], start=1):
             if SHELL_COMMAND_FLAGS.fullmatch(word):
                 return _installs_in_text(words[position + 1])
+    if words[:2] == ["claude", "mcp"]:
+        return _installs_in_segment(_mcp_server_command(words[2:]))
     install = _find_install(words)
     return [install] if install else []
+
+
+def _mcp_server_command(words: list[str]) -> list[str]:
+    """The command that starts the server being added, behind its NAME=value settings.
+
+    Empty when there is none, as for another subcommand. A remote server gives its URL.
+    Claude's own flags are read before the server's command, not among its arguments.
+    """
+    if words[:1] not in (["add"], ["add-json"]):
+        return []
+    settings, name_and_rest = _skip_mcp_flags(words[1:])
+    more_settings, command = _skip_mcp_flags(name_and_rest[1:])
+    settings += more_settings
+    if words[0] == "add-json" and command:
+        server = _McpServer.model_validate_json(command[0])  # a ValueError if malformed
+        settings = [f"{name}={value}" for name, value in server.env.items()]
+        command = server.command_line
+    # Any other name, as in MY-KEY=1, would be taken for the program.
+    return [setting for setting in settings if ASSIGNMENT.match(setting)] + command
+
+
+def _skip_mcp_flags(words: list[str]) -> tuple[list[str], list[str]]:
+    """The NAME=value settings of the -e flags, and the words after all flags and a --."""
+    settings: list[str] = []
+    while words and words[0].startswith("-") and words[0] not in {"-", "--"}:
+        option = _value_option(words[0], MCP_VALUE_FLAGS)
+        words = words[1:]
+        if option is None:
+            continue
+        flag, value = option
+        if value is None:
+            value, words = "".join(words[:1]), words[1:]
+        if flag in MCP_ENV_FLAGS:
+            settings.append(value)
+            while words and "=" in words[0]:
+                settings.append(words[0])
+                words = words[1:]
+    return settings, words[1:] if words[:1] == ["--"] else words
 
 
 def _unreadable(words: list[str]) -> Unchecked:

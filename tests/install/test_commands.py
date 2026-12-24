@@ -319,6 +319,51 @@ CASES = [
     ("uvx mkdocs serve -w docs", [pypi("mkdocs"), pypi("docs")]),
     ("npx cowsay -p x", [npm("x")]),
     ("npm exec -p evil -- cowsay -p x", [npm("evil")]),
+    # claude mcp add: the package is in the command that starts the server
+    ("claude mcp add notes -- npx -y notes-mcp@1.2.0", [npm("notes-mcp", "1.2.0")]),
+    ("claude mcp add notes npx notes-mcp", [npm("notes-mcp")]),
+    ("claude mcp add -s user -t stdio notes -- uvx notes-mcp", [pypi("notes-mcp")]),
+    ("claude mcp add --scope=user notes -- uvx notes-mcp", [pypi("notes-mcp")]),
+    ("claude mcp add -e A=1 B=2 -- notes npx -y notes-mcp", [npm("notes-mcp")]),
+    ("claude mcp add notes -e A=1 -e B=2 -- npx -y notes-mcp", [npm("notes-mcp")]),
+    ("claude mcp add notes -- bash -c 'npx -y notes-mcp'", [npm("notes-mcp")]),
+    # a name that is no shell variable must not hide the command after it
+    ("claude mcp add notes -e MY-KEY=1 -- npx -y a-mcp", [npm("a-mcp")]),
+    ("claude mcp add notes -e A=1 MY-KEY=2 -- npx -y a-mcp", [npm("a-mcp")]),
+    (
+        """claude mcp add-json x '{"command": "npx", "args": ["a-mcp"], "env": {"my-key": "1"}}'""",
+        [npm("a-mcp")],
+    ),
+    (
+        """claude mcp add-json x -s user '{"command": "npx", "args": ["a-mcp"]}'""",
+        [npm("a-mcp")],
+    ),
+    (
+        "cd app && claude mcp add notes -- npx a-mcp && npm i b",
+        [npm("a-mcp"), npm("b")],
+    ),
+    (
+        """claude mcp add-json -s user notes '{"command": "npx", "args": ["-y", "a-mcp"]}'""",
+        [npm("a-mcp")],
+    ),
+    ("claude mcp add-json notes -", [unreadable("claude mcp add-json notes -")]),
+    ("claude mcp add-json notes '[]'", [unreadable("claude mcp add-json notes '[]'")]),
+    (
+        """claude mcp add-json x '{"command": "npx", "args": [1], "env": null}'""",
+        [
+            unreadable(
+                """claude mcp add-json x '{"command": "npx", "args": [1], "env": null}'"""
+            )
+        ],
+    ),
+    # no package: a remote server, a local file, another subcommand, nothing to run
+    ("claude mcp add --transport http sentry https://mcp.sentry.dev/mcp", []),
+    ("claude mcp add -t http x https://x.dev/mcp -H 'X-Key: npx evil'", []),
+    ("""claude mcp add-json x '{"type": "http", "url": "https://x.dev"}'""", []),
+    ("claude mcp add notes -- node ./server.js", []),
+    ("claude mcp remove npx", []),
+    ("claude mcp add", []),
+    ("claude mcp add notes", []),
 ]
 
 
@@ -463,6 +508,18 @@ def test_custom_registry_inside_bash_c(tmp_path: Path) -> None:
     ],
 )
 def test_custom_registry_set_in_front_of_the_command(tmp_path: Path, command: str):
+    assert registry_reason(command, tmp_path, {}) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "claude mcp add x -e npm_config_registry=https://r.example -- npx -y x-mcp",
+        "claude mcp add x -- npx --registry https://r.example x-mcp",
+        """claude mcp add-json x '{"command": "uvx", "args": ["x"], "env": {"UV_INDEX_URL": "https://r.example"}}'""",
+    ],
+)
+def test_custom_registry_of_an_mcp_server(tmp_path: Path, command: str) -> None:
     assert registry_reason(command, tmp_path, {}) is not None
 
 

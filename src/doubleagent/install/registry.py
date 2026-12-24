@@ -262,15 +262,15 @@ def _safe(name: str) -> str:
 
 def _write_atomically(path: Path, data: bytes) -> None:
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
-        temporary.write(data)
-    try:
-        os.chmod(
-            temporary.name, 0o644
-        )  # mkstemp-style files are 0600; the sandbox reads this
-        os.replace(temporary.name, path)
-    except OSError:
-        os.unlink(temporary.name)
-        raise
+        try:
+            temporary.write(data)
+            temporary.flush()
+            # NamedTemporaryFile makes the file 0600; the sandbox has to read it.
+            os.chmod(temporary.name, 0o644)
+            os.replace(temporary.name, path)
+        except OSError:
+            os.unlink(temporary.name)
+            raise
 
 
 def _store_sample(

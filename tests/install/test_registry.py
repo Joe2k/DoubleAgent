@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import tempfile
 import urllib.error
 import urllib.parse
 from pathlib import Path
@@ -310,3 +311,22 @@ def test_store_leaves_no_temp_files(tmp_path: Path):
     pages = pypi_pages({"1.0": ["x-1.0-py3-none-any.whl"]}, name="x")
     fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
     assert [p.name for p in (tmp_path / "pypi").iterdir()] == ["x-1.0.whl"]
+
+
+def test_failed_write_removes_the_temp_file(tmp_path: Path, monkeypatch):
+    real = tempfile.NamedTemporaryFile
+
+    def failing_write(*args, **kwargs):
+        file = real(*args, **kwargs)
+
+        def write(_data):
+            raise OSError("disk full")
+
+        file.write = write
+        return file
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", failing_write)
+    pages = pypi_pages({"1.0": ["x-1.0-py3-none-any.whl"]}, name="x")
+    with pytest.raises(OSError, match="disk full"):
+        fetch(PackageSpec("pypi", "x", None), tmp_path, fake_get(pages))
+    assert list((tmp_path / "pypi").iterdir()) == []

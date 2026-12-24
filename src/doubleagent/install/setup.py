@@ -243,7 +243,7 @@ def _read_machine(text: str) -> Machine:
     try:
         info = json.loads(text)[0]
         state = info["State"].lower()
-        config = Path(info["ConfigDir"]["Path"]) / f"{info['Name']}.json"
+        config = Path(info["ConfigDir"]["Path"]) / f"{MACHINE}.json"
         return Machine(state, _read_mounts(config))
     except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
         raise SetupError(UNREADABLE) from error

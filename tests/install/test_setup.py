@@ -191,8 +191,31 @@ def test_an_existing_machine_must_share_only_the_data_folder(world, capsys):
 
 def test_mounts_are_read_from_the_machine_config_file(world):
     run = FakeRun(world.data)
-    assert "Mounts" not in run._inspect(["podman"]).stdout
+    assert "Mounts" not in json.dumps(json.loads(run(MACHINE_CMD + ["inspect"]).stdout))
     assert go(run) == 0
+
+
+def test_the_config_file_is_named_after_our_machine_not_the_inspect_name(world):
+    run = FakeRun(world.data)
+    info = [
+        {
+            "ConfigDir": {"Path": str(run.config_dir)},
+            "Name": "../elsewhere",
+            "State": "running",
+        }
+    ]
+    run.garbage = json.dumps(info)
+    assert go(run) == 0
+
+
+@pytest.mark.parametrize("suffix", ["/", "/other"])
+def test_a_mount_that_is_not_exactly_the_data_folder_is_refused(world, capsys, suffix):
+    data = str(world.data)
+    mounts = (
+        [(data, data + "/other")] if suffix == "/other" else [(data + "/", data + "/")]
+    )
+    assert go(FakeRun(world.data, mounts=mounts)) == 1
+    assert "shares other folders" in capsys.readouterr().out
 
 
 def test_default_home_mounts_in_the_config_file_are_refused(world, capsys):

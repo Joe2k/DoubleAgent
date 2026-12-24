@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 from time import monotonic
 
+from doubleagent.sandbox.arch import arch
 from doubleagent.schemas import BehaviorReport, PhaseResult, RunParams, Sample
 
 IMAGE = "localhost/doubleagent-observed"
@@ -34,8 +35,6 @@ def require_rootless_podman() -> None:
 
 
 def run_fixture(output_dir: Path) -> tuple[BehaviorReport, Path]:
-    from doubleagent.sandbox.podman import arch  # podman imports this module
-
     require_rootless_podman()
     source = FIXTURE.read_bytes()
     sample = Sample(

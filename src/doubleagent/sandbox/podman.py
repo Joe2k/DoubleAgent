@@ -1,7 +1,5 @@
 """Rootless target and private sink lifecycle. Each context owns one network."""
 
-import os
-import platform
 import shutil
 import subprocess
 import tarfile
@@ -13,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from doubleagent.sandbox.arch import arch
 from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.sandbox.observed import require_rootless_podman
 
@@ -20,9 +19,6 @@ PACKAGE = Path(__file__).parent
 TARGET = "localhost/doubleagent-target:latest"
 SINK = "localhost/doubleagent-sink:latest"
 EVIDENCE_BYTES = 64 * 1024 * 1024  # each phase's /out volume
-PIP_PLATFORM = {"arm64": "aarch64", "amd64": "x86_64"}
-NPM_CPU = {"arm64": "arm64", "amd64": "x64"}
-_HOST_ARCH = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "AMD64": "amd64"}
 
 
 class PodmanError(RuntimeError):
@@ -52,20 +48,6 @@ class ContainerResult:
 
 def _podman(*args: str) -> str:
     return subprocess.check_output(["podman", *args], text=True, timeout=45).strip()
-
-
-def arch() -> str:
-    """The chip the image is built and run for: arm64 (the eval's), or the host's with
-    DOUBLEAGENT_ARCH=host."""
-    setting = os.environ.get("DOUBLEAGENT_ARCH", "arm64")
-    if setting == "arm64":
-        return "arm64"
-    if setting != "host":
-        raise ValueError(f"DOUBLEAGENT_ARCH must be 'arm64' or 'host', not {setting!r}")
-    machine = platform.machine()
-    if machine not in _HOST_ARCH:
-        raise ValueError(f"This chip ({machine}) is not supported: use arm64 or x86_64")
-    return _HOST_ARCH[machine]
 
 
 def image_id(image: str) -> str:

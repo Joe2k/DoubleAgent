@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from doubleagent.sandbox import podman
+from doubleagent.sandbox.arch import NPM_CPU, arch
 
 MAX_METADATA = 2 * 1024 * 1024
 MAX_PACKAGE = 64 * 1024 * 1024
@@ -185,9 +185,9 @@ def stage_npm_lock(declared: list[dict], lock_bytes: bytes, cache: Path) -> Path
 
 def _runs_here(entry: dict) -> bool:
     """Whether a lockfile entry's os/cpu/libc fields allow the sandbox's linux glibc on
-    its chip (`podman.arch()`), by npm's rules: "!x" excludes x, otherwise the list
+    its chip (`arch()`), by npm's rules: "!x" excludes x, otherwise the list
     must name it."""
-    cpu = podman.NPM_CPU[podman.arch()]
+    cpu = NPM_CPU[arch()]
     for field, here in (("os", "linux"), ("cpu", cpu), ("libc", "glibc")):
         allowed = entry.get(field)
         if isinstance(allowed, str):

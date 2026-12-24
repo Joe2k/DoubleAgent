@@ -20,7 +20,15 @@ NODE_RUN_COMMANDS = {
     ("yarn", "dlx"),
     ("bun", "x"),
 }
-NODE_RUNNERS = {"npx", "bunx"}
+# Subcommands that run the package create-<name>, as `npm create vite` runs create-vite.
+NODE_CREATE_COMMANDS = {
+    ("npm", "create"),
+    ("npm", "init"),
+    ("yarn", "create"),
+    ("pnpm", "create"),
+    ("bun", "create"),
+}
+NODE_RUNNERS = {"npx", "bunx", "pnpx"}
 # (program, subcommand...) -> whether it runs the package instead of only installing it.
 PYTHON_COMMANDS = {
     ("pip", "install"): False,
@@ -61,7 +69,7 @@ PREFIX_VALUE_FLAGS = {
 # still mentions an installer, we report it instead of passing it.
 WRAPPERS = {"sudo", "env", "nice", "nohup", "time", "command", "exec"}
 INSTALLER = re.compile(
-    r"npm|pnpm|yarn|bun|npx|bunx|uv|uvx|pipx|corepack|pip(3(\.\d+)?)?|python(3(\.\d+)?)?"
+    r"npm|pnpm|yarn|bun|npx|bunx|pnpx|uv|uvx|pipx|corepack|pip(3(\.\d+)?)?|python(3(\.\d+)?)?"
 )
 # Any of these after an installer's name means it may install or run a package.
 INSTALL_WORDS = {"install", "i", "add", "exec", "x", "dlx"}
@@ -73,19 +81,15 @@ VALUE_FLAGS = {
     "--prefix", "--python", "--save-prefix", "--tag",
 }  # fmt: skip
 # Where npm-family tools run or which workspace they use; pip's -c and -C mean other things.
-NODE_VALUE_FLAGS = VALUE_FLAGS | {
-    "-w",
-    "--workspace",
-    "--filter",
-    "-C",
-    "--dir",
-    "--cwd",
-}
-# Also pip's and uv's own flags before the subcommand; -p is uv's and uvx's --python.
+NODE_VALUE_FLAGS = VALUE_FLAGS | {"--workspace", "--filter", "-C", "--dir", "--cwd"}
+# npm's -w names a workspace; pnpm's -w is --workspace-root and takes no value.
+NPM_VALUE_FLAGS = NODE_VALUE_FLAGS | {"-w"}
+# Also pip's and uv's own flags before the subcommand; -p is uv's and uvx's --python,
+# -C is pip's --config-settings.
 PYPI_VALUE_FLAGS = VALUE_FLAGS | {
-    "-p", "--log", "--proxy", "--retries", "--timeout", "--exists-action", "--trusted-host",
-    "--cert", "--client-cert", "--cache-dir", "--directory", "--project", "--config-file",
-    "--color",
+    "-p", "-C", "--config-settings", "--log", "--proxy", "--retries", "--timeout",
+    "--exists-action", "--trusted-host", "--cert", "--client-cert", "--cache-dir",
+    "--directory", "--project", "--config-file", "--color",
 }  # fmt: skip
 REQUIREMENTS_FILE = "a requirements file"
 CONSTRAINTS_FILE = "a constraints file"
@@ -102,7 +106,7 @@ FILE_FLAGS = {
 }
 # The flag that names the package a runner runs, in place of its first argument.
 PACKAGE_FLAGS = {"npm": {"-p", "--package"}, "pypi": {"--from", "--spec"}}
-# uvx --with adds packages next to the one it runs.
+# uvx --with and uv run --with add packages next to the one they run.
 EXTRA_PACKAGE_FLAGS = {"--with"}
 
 NPM_DEFAULT_REGISTRY = "https://registry.npmjs.org"
@@ -142,12 +146,18 @@ class Unchecked:
 @dataclass(frozen=True)
 class _Install:
     ecosystem: str
-    # The installer's own flags, then everything after the install word.
+    # Everything after the install word, flags included.
     args: list[str]
+    # The flags of this installer that take a value.
+    value_flags: set[str]
     # npx-style: only the program being run is a package, not the rest.
     is_runner: bool = False
-    # NAME=value settings written in front of the command.
+    # The installer's own flags before the install word; read only for a registry.
+    leading_flags: list[str] = field(default_factory=list)
+    # NAME=value settings written in front of the command, or exported before it.
     env: dict[str, str] = field(default_factory=dict)
+    # The segment it came from, to name it when it cannot be read.
+    segment: str = ""
 
 
 @dataclass(frozen=True)
@@ -168,10 +178,17 @@ def read(command: str) -> ParsedCommand:
             targets.append(item)
             continue
         found = _read_targets(item)
+        if not found and _has_plain_words(item.args):
+            # The words name something, but a flag we read as taking a value took it.
+            found = [Unchecked(item.segment, UNREADABLE_COMMAND)]
         targets.extend(found)
         if found:
             installs.append(item)
     return ParsedCommand(targets, installs)
+
+
+def _has_plain_words(args: list[str]) -> bool:
+    return any(not arg.startswith("-") for arg in args)
 
 
 def custom_registry(
@@ -188,11 +205,12 @@ def custom_registry(
 def _custom_registry_of(
     install: _Install, cwd: Path, env: Mapping[str, str]
 ) -> str | None:
+    args = install.leading_flags + install.args
     if install.ecosystem == "npm":
-        sources = _flag_sources(install.args, NPM_REGISTRY_FLAGS)
+        sources = _flag_sources(args, NPM_REGISTRY_FLAGS)
         sources += _env_sources(env, NPM_ENV_NAMES) + _npmrc_sources(cwd, env)
         return _first_custom(sources, NPM_DEFAULT_REGISTRY)
-    sources = _flag_sources(install.args, PIP_INDEX_FLAGS)
+    sources = _flag_sources(args, PIP_INDEX_FLAGS)
     sources += _env_sources(env, PYPI_ENV_NAMES) + _pip_config_sources(env)
     return _first_custom(sources, PYPI_DEFAULT_INDEX)
 
@@ -200,13 +218,18 @@ def _custom_registry_of(
 def _installs_in_text(command: str) -> list[_Install | Unchecked]:
     """Every line of the command, split at operators such as ; && | into segments."""
     found: list[_Install | Unchecked] = []
+    exported: dict[str, str] = {}  # by `export NAME=value`, for the segments after it
     for line in command.splitlines():
         if "$(" in line or "`" in line:
             found.append(Unchecked(line, UNREADABLE_COMMAND))
             continue
         try:
             for words in _split_segments(line):
-                found.extend(_installs_in_segment(words))
+                if words[:1] == ["export"]:
+                    exported.update(_settings(words[1:]))
+                    continue
+                for item in _installs_in_segment(words):
+                    found.append(_with_settings(item, exported))
         except ValueError:  # an unclosed quote, also inside an env -S string
             found.append(Unchecked(line, UNREADABLE_COMMAND))
     return found
@@ -221,7 +244,8 @@ def _installs_in_segment(words: list[str]) -> list[_Install | Unchecked]:
     if not found and _may_hide_an_install(prefixes, command):
         return [_unreadable(words)]
     settings = _settings(prefixes)
-    return [_with_settings(item, settings) for item in found]
+    segment = shlex.join(words)
+    return [_with_settings(_from(item, segment), settings) for item in found]
 
 
 def _installs_in_program(words: list[str]) -> list[_Install | Unchecked]:
@@ -258,10 +282,16 @@ def _mentions_installer(words: list[str]) -> bool:
     return any(INSTALLER.fullmatch(part) for word in words for part in word.split())
 
 
-def _settings(prefixes: list[str]) -> dict[str, str]:
-    """The NAME=value settings among the prefixes."""
-    pairs = [word.partition("=") for word in prefixes if ASSIGNMENT.match(word)]
+def _settings(words: list[str]) -> dict[str, str]:
+    """The NAME=value settings among the words."""
+    pairs = [word.partition("=") for word in words if ASSIGNMENT.match(word)]
     return {name: value for name, _, value in pairs}
+
+
+def _from(item: _Install | Unchecked, segment: str) -> _Install | Unchecked:
+    if isinstance(item, Unchecked) or item.segment:  # inside bash -c it is set already
+        return item
+    return dataclasses.replace(item, segment=segment)
 
 
 def _with_settings(
@@ -352,9 +382,9 @@ def _find_install(words: list[str]) -> _Install | None:
     if program in NODE_INSTALLERS:
         return _find_node_install(program, rest)
     if program in NODE_RUNNERS:
-        return _Install("npm", rest, is_runner=True)
+        return _Install("npm", rest, _node_value_flags(program), is_runner=True)
     if program == "uvx":
-        return _Install("pypi", rest, is_runner=True)
+        return _Install("pypi", rest, PYPI_VALUE_FLAGS, is_runner=True)
     return _find_python_install(program, rest)
 
 
@@ -368,25 +398,91 @@ def _program_name(words: list[str]) -> tuple[str, list[str]]:
     return program, rest
 
 
+def _node_value_flags(program: str) -> set[str]:
+    return NPM_VALUE_FLAGS if program in {"npm", "npx"} else NODE_VALUE_FLAGS
+
+
 def _find_node_install(program: str, rest: list[str]) -> _Install | None:
-    flags, rest = _leading_flags(rest, NODE_VALUE_FLAGS)
+    value_flags = _node_value_flags(program)
+    flags, rest = _leading_flags(rest, value_flags)
     if program == "yarn" and rest[:1] == ["workspace"]:
         rest = rest[2:]  # the workspace name
     if program == "yarn" and rest[:2] == ["global", "add"]:
-        return _Install("npm", flags + rest[2:])
-    if rest and rest[0] in NODE_INSTALL_WORDS:
-        return _Install("npm", flags + rest[1:])
-    if rest and (program, rest[0]) in NODE_RUN_COMMANDS:
-        return _Install("npm", flags + rest[1:], is_runner=True)
+        return _Install("npm", rest[2:], value_flags, leading_flags=flags)
+    if not rest:
+        return None
+    subcommand, args = rest[0], rest[1:]
+    if subcommand in NODE_INSTALL_WORDS:
+        return _Install("npm", args, value_flags, leading_flags=flags)
+    if (program, subcommand) in NODE_RUN_COMMANDS:
+        return _Install("npm", args, value_flags, is_runner=True, leading_flags=flags)
+    if (program, subcommand) in NODE_CREATE_COMMANDS:
+        args = _create_args(args, value_flags)
+        return _Install("npm", args, value_flags, is_runner=True, leading_flags=flags)
     return None
+
+
+def _create_args(args: list[str], value_flags: set[str]) -> list[str]:
+    """The arguments with the first one renamed to the package that create runs."""
+    renamed = list(args)
+    position = _first_plain_word(args, value_flags)
+    if position is not None:
+        renamed[position] = _create_package(args[position])
+    return renamed
+
+
+def _first_plain_word(args: list[str], value_flags: set[str]) -> int | None:
+    """The position of the first word that is neither a flag nor a flag's value."""
+    position = 0
+    while position < len(args):
+        if not args[position].startswith("-"):
+            return position
+        position += 2 if _takes_value(args[position], value_flags) else 1
+    return None
+
+
+def _create_package(name: str) -> str:
+    """npm's rule: foo -> create-foo, @scope -> @scope/create, @scope/foo -> @scope/create-foo."""
+    at = name.find("@", 1)  # a version after the name, as in vite@5
+    base, version = (name[:at], name[at:]) if at > 0 else (name, "")
+    if not base.startswith("@"):
+        return f"create-{base}{version}"
+    scope, _, package = base.partition("/")
+    created = f"create-{package}" if package else "create"
+    return f"{scope}/{created}{version}"
 
 
 def _find_python_install(program: str, rest: list[str]) -> _Install | None:
     flags, rest = _leading_flags(rest, PYPI_VALUE_FLAGS)
+    if program == "uv" and rest[:1] == ["run"]:
+        return _uv_run_install(flags, rest[1:])
     for (name, *subcommand), is_runner in PYTHON_COMMANDS.items():
         if program == name and rest[: len(subcommand)] == subcommand:
-            return _Install("pypi", flags + rest[len(subcommand) :], is_runner)
+            args = rest[len(subcommand) :]
+            return _Install(
+                "pypi", args, PYPI_VALUE_FLAGS, is_runner, leading_flags=flags
+            )
     return None
+
+
+def _uv_run_install(flags: list[str], rest: list[str]) -> _Install | None:
+    """uv run installs only its --with packages; the words after its own flags are the script's."""
+    options, _ = _leading_flags(rest, PYPI_VALUE_FLAGS | EXTRA_PACKAGE_FLAGS)
+    packages = _flag_values(options, EXTRA_PACKAGE_FLAGS)
+    if not packages:
+        return None
+    return _Install("pypi", packages, PYPI_VALUE_FLAGS, leading_flags=flags + options)
+
+
+def _flag_values(args: list[str], flags: set[str]) -> list[str]:
+    """The values given to these flags, as --flag value or --flag=value."""
+    values: list[str] = []
+    remaining = iter(args)
+    for arg in remaining:
+        flag, _, value = arg.partition("=")
+        if flag in flags:
+            values.append(value or next(remaining, ""))
+    return values
 
 
 def _leading_flags(
@@ -398,15 +494,12 @@ def _leading_flags(
 
 
 def _read_targets(install: _Install) -> list[PackageSpec | Unchecked]:
-    value_flags = NODE_VALUE_FLAGS if install.ecosystem == "npm" else PYPI_VALUE_FLAGS
     if install.is_runner:
-        return _runner_targets(install, value_flags)
-    return _install_targets(install, value_flags)
+        return _runner_targets(install)
+    return _install_targets(install)
 
 
-def _install_targets(
-    install: _Install, value_flags: set[str]
-) -> list[PackageSpec | Unchecked]:
+def _install_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     found: list[PackageSpec | Unchecked] = []
     args = iter(install.args)
     for arg in args:
@@ -414,7 +507,7 @@ def _install_targets(
         if flag in FILE_FLAGS:
             value = inline_value or next(args, "")
             found.append(Unchecked(f"{flag} {value}".strip(), FILE_FLAGS[flag]))
-        elif flag in value_flags:
+        elif flag in install.value_flags:
             if not inline_value:
                 next(args, None)
         elif not arg.startswith("-"):
@@ -422,9 +515,7 @@ def _install_targets(
     return found
 
 
-def _runner_targets(
-    install: _Install, value_flags: set[str]
-) -> list[PackageSpec | Unchecked]:
+def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     named: list[str] = []
     extras: list[str] = []
     first_positional: str | None = None
@@ -435,7 +526,7 @@ def _runner_targets(
             named.append(inline_value or next(args, ""))
         elif flag in EXTRA_PACKAGE_FLAGS:
             extras.append(inline_value or next(args, ""))
-        elif flag in value_flags:
+        elif flag in install.value_flags:
             if not inline_value:
                 next(args, None)
         elif not arg.startswith("-") and first_positional is None:

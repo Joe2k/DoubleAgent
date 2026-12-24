@@ -216,6 +216,36 @@ CASES = [
     ("pip3.12 install x", [pypi("x")]),
     ("python3.12 -m pip install x", [pypi("x")]),
     ("corepack pnpm add x", [npm("x")]),
+    # pnpm's -w is --workspace-root and takes no value
+    ("pnpm add -w x", [npm("x")]),
+    ("pnpm add -D -w typescript", [npm("typescript")]),
+    ("pnpm -w add x", [npm("x")]),
+    # a flag that swallowed every package is reported
+    ("npm i --tag x", [unreadable("npm i --tag x")]),
+    ("sudo pnpm add --tag x", [unreadable("sudo pnpm add --tag x")]),
+    ("npm i --save-dev", []),
+    ("npm --prefix web install", []),
+    # create and init run the package create-<name>
+    ("npm create vite", [npm("create-vite")]),
+    ("npm create vite@latest my-app", [npm("create-vite", "latest")]),
+    ("npm init vite", [npm("create-vite")]),
+    ("npm init -y", []),
+    ("npm init", []),
+    ("npm init @scope", [npm("@scope/create")]),
+    ("npm init @scope/foo@2", [npm("@scope/create-foo", "2")]),
+    ("yarn create next-app", [npm("create-next-app")]),
+    ("pnpm create vite", [npm("create-vite")]),
+    ("bun create vite", [npm("create-vite")]),
+    ("pnpx cowsay hi", [npm("cowsay")]),
+    # uv run installs only its --with packages
+    ("uv run --with rich script.py", [pypi("rich")]),
+    ("uv run --with rich --with=httpx python x.py", [pypi("rich"), pypi("httpx")]),
+    ("uv run script.py --with rich", []),
+    ("uv run script.py", []),
+    # pip's -C is --config-settings and takes a value
+    ("pip install -C foo=bar x", [pypi("x")]),
+    ("pip install --config-settings foo=bar x", [pypi("x")]),
+    ("export A=1 && pip install x", [pypi("x")]),
 ]
 
 
@@ -398,3 +428,21 @@ def test_custom_registry_in_macos_pip_conf(tmp_path: Path) -> None:
 )
 def test_custom_registry_flag_before_the_install_word(tmp_path: Path, command: str):
     assert registry_reason(command, tmp_path, {}) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "export PIP_INDEX_URL=https://r.example && pip install x",
+        "export npm_config_registry=https://r.example; npm i x",
+        "export UV_INDEX=https://r.example\nuv add x",
+        "uv run --index-url https://r.example --with x script.py",
+    ],
+)
+def test_custom_registry_exported_earlier_in_the_command(tmp_path: Path, command: str):
+    assert registry_reason(command, tmp_path, {}) is not None
+
+
+def test_an_export_after_the_install_does_not_count(tmp_path: Path) -> None:
+    command = "pip install x; export PIP_INDEX_URL=https://r.example"
+    assert registry_reason(command, tmp_path, {}) is None

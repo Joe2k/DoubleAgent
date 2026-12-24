@@ -410,7 +410,7 @@ def _value_option(word: str, value_flags: set[str]) -> tuple[str, str | None] | 
         return None
     for end, letter in enumerate(word[1:], start=2):
         if f"-{letter}" in value_flags:
-            # npm and uv read -p=x as -p x; a value starting with = is never a package.
+            # npm and uv strip it; pip keeps it, but a value starting with = is never useful here.
             return f"-{letter}", word[end:].removeprefix("=") or None
     return None
 
@@ -604,12 +604,12 @@ def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     package_flags = PACKAGE_FLAGS[install.ecosystem]
     extra_flags = EXTRA_PACKAGE_FLAGS[install.ecosystem]
     value_flags = package_flags | extra_flags | install.value_flags
-    # Flags after the program it runs are that program's own.
     position = _first_plain_word(install.args, value_flags)
-    own_flags = install.args if position is None else install.args[:position]
+    # npm and uv read their package flags anywhere before --, even after the program.
+    end = install.args.index("--") if "--" in install.args else len(install.args)
     named: list[str] = []
     extras: list[str] = []
-    for flag, value in _words_and_options(own_flags, value_flags):
+    for flag, value in _words_and_options(install.args[:end], value_flags):
         if flag in package_flags:
             named.append(value)
         elif flag in extra_flags:

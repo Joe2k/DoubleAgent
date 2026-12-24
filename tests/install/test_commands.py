@@ -314,9 +314,11 @@ CASES = [
     ("uv run ruff check -w", []),
     ("uv run --with rich gunicorn -w 4 app:app", [pypi("rich")]),
     ("uv run -- gunicorn -w 4 app:app", []),
-    ("uvx gunicorn -w 4 app:app", [pypi("gunicorn")]),
-    ("uvx mkdocs serve -w docs", [pypi("mkdocs")]),
-    ("npx cowsay -p x", [npm("cowsay")]),
+    # a runner reads its package flags anywhere before --: an over-read only asks
+    ("uvx gunicorn -w 4 app:app", [pypi("gunicorn"), pypi("4")]),
+    ("uvx mkdocs serve -w docs", [pypi("mkdocs"), pypi("docs")]),
+    ("npx cowsay -p x", [npm("x")]),
+    ("npm exec -p evil -- cowsay -p x", [npm("evil")]),
 ]
 
 
@@ -518,3 +520,25 @@ def test_custom_registry_exported_earlier_in_the_command(tmp_path: Path, command
 def test_an_export_after_the_install_does_not_count(tmp_path: Path) -> None:
     command = "pip install x; export PIP_INDEX_URL=https://r.example"
     assert registry_reason(command, tmp_path, {}) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "evil"),
+    [
+        ("npm exec cowsay -p evil", npm("evil")),
+        ("npm exec cowsay --package=evil", npm("evil")),
+        ("npm x cowsay -p evil", npm("evil")),
+        ("npx -c 'cowsay hi' -p evil", npm("evil")),
+        ("npx --shell bash -p evil cowsay", npm("evil")),
+        ("npx --cache /tmp/c -p evil cowsay", npm("evil")),
+        ("pnpm dlx --cache-dir /tmp -p evil cowsay", npm("evil")),
+        ("uvx --prerelease allow --from evil ruff", pypi("evil")),
+        ("uvx --resolution lowest -w evil ruff", pypi("evil")),
+        ("uvx -P x -w evil ruff", pypi("evil")),
+        ("uv tool run --upgrade-package x --with evil ruff", pypi("evil")),
+    ],
+)
+def test_a_runner_package_flag_after_other_words_is_read(
+    command: str, evil: PackageSpec
+) -> None:
+    assert evil in read(command).targets

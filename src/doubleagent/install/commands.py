@@ -4,7 +4,7 @@ import configparser
 import dataclasses
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -410,8 +410,23 @@ def _value_option(word: str, value_flags: set[str]) -> tuple[str, str | None] | 
         return None
     for end, letter in enumerate(word[1:], start=2):
         if f"-{letter}" in value_flags:
-            return f"-{letter}", word[end:] or None
+            # npm and uv read -p=x as -p x; a value starting with = is never a package.
+            return f"-{letter}", word[end:].removeprefix("=") or None
     return None
+
+
+def _words_and_options(
+    args: list[str], value_flags: set[str]
+) -> Iterator[tuple[str | None, str]]:
+    """(flag, value) for each value flag with its value, and (None, word) for any other word."""
+    words = iter(args)
+    for word in words:
+        option = _value_option(word, value_flags)
+        if option is None:
+            yield None, word
+            continue
+        flag, value = option
+        yield flag, next(words, "") if value is None else value
 
 
 def _find_install(words: list[str]) -> _Install | Unchecked | None:
@@ -470,9 +485,14 @@ def _create_args(args: list[str], value_flags: set[str]) -> list[str]:
 
 
 def _first_plain_word(args: list[str], value_flags: set[str]) -> int | None:
-    """The position of the first word that is neither a flag nor a flag's value."""
+    """The position of the first word that is neither a flag nor a flag's value.
+
+    After -- every word is plain.
+    """
     position = 0
     while position < len(args):
+        if args[position] == "--":
+            return position + 1 if position + 1 < len(args) else None
         if not args[position].startswith("-"):
             return position
         position += 2 if _takes_value(args[position], value_flags) else 1
@@ -507,15 +527,38 @@ def _uv_run_install(flags: list[str], rest: list[str]) -> _Install | Unchecked |
     """uv run installs only its --with packages; the words after its own flags are the script's."""
     value_flags = PYPI_VALUE_FLAGS | UV_RUN_VALUE_FLAGS | UV_WITH_FLAGS
     options, _ = _leading_flags(rest, value_flags)
-    given = [value for _, value in _options(options, UV_WITH_FLAGS, value_flags)]
-    # Looking only for --with, anywhere: more means one sat behind a flag we do not know.
-    mentioned = _options(rest, UV_WITH_FLAGS, UV_WITH_FLAGS)
-    if len(mentioned) > len(given):
+    pairs = _flag_value_pairs(options, UV_WITH_FLAGS, value_flags)
+    strict = [value for _, value in pairs]
+    # The loose read guesses that a flag we do not know takes a value: if it finds more,
+    # a --with sat behind such a flag.
+    loose = _loose_with_values(rest)
+    if len(loose) > len(strict):
         return _unreadable(["uv", *flags, "run", *rest])
-    if not given:
+    if not strict:
         return None
-    packages = _with_packages(given)
+    packages = _with_packages(strict)
     return _Install("pypi", packages, value_flags, leading_flags=flags + options)
+
+
+def _loose_with_values(args: list[str]) -> list[str]:
+    """The --with values before the command, if any unknown flag may take the next word."""
+    values: list[str] = []
+    position = 0
+    while position < len(args) and args[position] != "--":
+        word = args[position]
+        if not word.startswith("-"):
+            break  # the command: what follows is its own
+        option = _value_option(word, UV_WITH_FLAGS)
+        next_word = args[position + 1] if position + 1 < len(args) else ""
+        if option is None:
+            position += 1 if next_word.startswith("-") else 2
+        elif option[1] is None:
+            values.append(next_word)
+            position += 2
+        else:
+            values.append(option[1])
+            position += 1
+    return values
 
 
 def _with_packages(values: list[str]) -> list[str]:
@@ -523,22 +566,12 @@ def _with_packages(values: list[str]) -> list[str]:
     return [name for value in values for name in PACKAGE_LIST_COMMA.split(value)]
 
 
-def _options(
+def _flag_value_pairs(
     args: list[str], wanted: set[str], value_flags: set[str]
 ) -> list[tuple[str, str]]:
     """Each (flag, value) for the wanted flags, reading the words with value_flags."""
-    found: list[tuple[str, str]] = []
-    words = iter(args)
-    for word in words:
-        option = _value_option(word, value_flags)
-        if option is None:
-            continue
-        flag, value = option
-        if value is None:
-            value = next(words, "")
-        if flag in wanted:
-            found.append((flag, value))
-    return found
+    pairs = _words_and_options(args, value_flags)
+    return [(flag, value) for flag, value in pairs if flag in wanted]
 
 
 def _leading_flags(
@@ -558,18 +591,12 @@ def _read_targets(install: _Install) -> list[PackageSpec | Unchecked]:
 def _install_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     found: list[PackageSpec | Unchecked] = []
     value_flags = set(FILE_FLAGS) | install.value_flags
-    args = iter(install.args)
-    for arg in args:
-        option = _value_option(arg, value_flags)
-        if option is None:
-            if not arg.startswith("-"):
-                found.append(_classify(install.ecosystem, arg))
-            continue
-        flag, value = option
-        if value is None:
-            value = next(args, "")
-        if flag in FILE_FLAGS:
-            found.append(Unchecked(f"{flag} {value}".strip(), FILE_FLAGS[flag]))
+    for flag, word in _words_and_options(install.args, value_flags):
+        if flag is None:
+            if not word.startswith("-"):
+                found.append(_classify(install.ecosystem, word))
+        elif flag in FILE_FLAGS:
+            found.append(Unchecked(f"{flag} {word}".strip(), FILE_FLAGS[flag]))
     return found
 
 
@@ -577,25 +604,18 @@ def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     package_flags = PACKAGE_FLAGS[install.ecosystem]
     extra_flags = EXTRA_PACKAGE_FLAGS[install.ecosystem]
     value_flags = package_flags | extra_flags | install.value_flags
+    # Flags after the program it runs are that program's own.
+    position = _first_plain_word(install.args, value_flags)
+    own_flags = install.args if position is None else install.args[:position]
     named: list[str] = []
     extras: list[str] = []
-    first_positional: str | None = None
-    args = iter(install.args)
-    for arg in args:
-        option = _value_option(arg, value_flags)
-        if option is None:
-            if not arg.startswith("-") and first_positional is None:
-                first_positional = arg
-            continue
-        flag, value = option
-        if value is None:
-            value = next(args, "")
+    for flag, value in _words_and_options(own_flags, value_flags):
         if flag in package_flags:
             named.append(value)
         elif flag in extra_flags:
             extras.extend(_with_packages([value]))
-    if not named and first_positional:
-        named = [first_positional]
+    if not named and position is not None:
+        named = [install.args[position]]
     return [_classify(install.ecosystem, text) for text in named + extras if text]
 
 
@@ -627,9 +647,8 @@ def _unchecked_reason(ecosystem: str, arg: str) -> str | None:
 
 
 def _flag_sources(args: list[str], flags: set[str]) -> list[Source]:
-    return [
-        (f"the command's {flag}", url) for flag, url in _options(args, flags, flags)
-    ]
+    pairs = _flag_value_pairs(args, flags, flags)
+    return [(f"the command's {flag}", url) for flag, url in pairs]
 
 
 def _env_sources(env: Mapping[str, str], names: list[str]) -> list[Source]:

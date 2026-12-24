@@ -240,7 +240,7 @@ CASES = [
     # uv run installs only its --with packages
     ("uv run --with rich script.py", [pypi("rich")]),
     ("uv run --with rich --with=httpx python x.py", [pypi("rich"), pypi("httpx")]),
-    ("uv run script.py --with rich", [unreadable("uv run script.py --with rich")]),
+    ("uv run script.py --with rich", []),
     ("uv run script.py", []),
     # pip's -C is --config-settings and takes a value
     ("pip install -C foo=bar x", [pypi("x")]),
@@ -303,6 +303,20 @@ CASES = [
         "uv run --only-group dev --with rich s.py",
         [unreadable("uv run --only-group dev --with rich s.py")],
     ),
+    # a value attached to a short flag loses one leading =
+    ("npx -p=cowsay cowsay", [npm("cowsay")]),
+    ("npm exec -p=evil -- cowsay", [npm("evil")]),
+    ("uvx -w=rich ruff", [pypi("ruff"), pypi("rich")]),
+    ("uv run -w=rich s.py", [pypi("rich")]),
+    # after the command or tool, --with and -w are its own
+    ("uv run gunicorn -w 4 app:app", []),
+    ("uv run mkdocs serve -w docs", []),
+    ("uv run ruff check -w", []),
+    ("uv run --with rich gunicorn -w 4 app:app", [pypi("rich")]),
+    ("uv run -- gunicorn -w 4 app:app", []),
+    ("uvx gunicorn -w 4 app:app", [pypi("gunicorn")]),
+    ("uvx mkdocs serve -w docs", [pypi("mkdocs")]),
+    ("npx cowsay -p x", [npm("cowsay")]),
 ]
 
 

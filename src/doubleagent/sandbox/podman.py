@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from doubleagent.sandbox.arch import arch
 from doubleagent.sandbox.canaries import CANARY_ENV
 from doubleagent.sandbox.observed import require_rootless_podman
 
@@ -57,14 +58,14 @@ def build_images() -> None:
     require_rootless_podman()
     for folder, image in (("image", TARGET), ("sink", SINK)):
         subprocess.run(
-            ["podman", "build", "--arch=arm64", "-t", image, str(PACKAGE / folder)],
+            ["podman", "build", f"--arch={arch()}", "-t", image, str(PACKAGE / folder)],
             check=True,
         )
 
 
 def _hardening() -> list[str]:
     return [
-        "--arch=arm64",
+        f"--arch={arch()}",
         "--pull=never",
         "--http-proxy=false",
         "--userns=keep-id:uid=1000,gid=1000",

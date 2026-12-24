@@ -373,6 +373,30 @@ def test_the_key_is_asked_before_any_machine_command(world):
     assert order == [0]
 
 
+def test_progress_lines_are_flushed_before_the_key_prompt(world, monkeypatch):
+    """With stdout not a terminal, unflushed lines would appear after the prompt."""
+    flushed_lines = []
+    printed = []
+
+    class Stdout:
+        def write(self, text):
+            printed.append(text)
+
+        def flush(self):
+            flushed_lines.append(len(printed))
+
+    monkeypatch.setattr("sys.stdout", Stdout())
+    asked_after = []
+
+    def ask(prompt: str) -> str:
+        asked_after.append(len(printed))
+        return "sk-test"
+
+    go(FakeRun(world.data), ask=ask)
+    assert flushed_lines
+    assert max(n for n in flushed_lines if n <= asked_after[0]) == asked_after[0]
+
+
 @pytest.mark.parametrize("bad", ["  ", 'a"b', "a b", "a\nb"])
 def test_an_unusable_key_stops_before_any_machine_command(world, capsys, bad):
     run = FakeRun(world.data)

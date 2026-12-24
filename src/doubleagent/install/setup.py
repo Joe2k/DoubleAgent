@@ -12,6 +12,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -106,6 +107,7 @@ def choose_key(ask: Callable[[str], str], replace_key: bool) -> str:
     if saved and not replace_key:
         print("Keeping your saved OpenRouter key.")
         return saved
+    sys.stdout.flush()  # not a terminal: earlier lines would otherwise appear after the prompt
     try:
         key = ask("OpenRouter API key: ").strip()
     except (EOFError, KeyboardInterrupt) as error:

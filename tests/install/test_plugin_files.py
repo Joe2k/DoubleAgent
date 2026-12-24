@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,3 +32,30 @@ def test_marketplace_lists_the_plugin():
     [entry] = marketplace["plugins"]
     assert entry["name"] == "install-check"
     assert entry["source"] == "./plugin"
+
+
+def _run_hook_command(tmp_path, monkeypatch, fake_script: str):
+    """Run the hook's command string with a fake `doubleagent` first on PATH."""
+    [hook] = _load("plugin/hooks/hooks.json")["hooks"]["PreToolUse"][0]["hooks"]
+    fake = tmp_path / "doubleagent"
+    fake.write_text(f"#!/bin/sh\n{fake_script}\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    return subprocess.run(
+        ["sh", "-c", hook["command"]], capture_output=True, text=True, check=False
+    )
+
+
+def test_a_hook_that_cannot_run_leaves_a_note_instead_of_blocking(
+    tmp_path, monkeypatch
+):
+    done = _run_hook_command(tmp_path, monkeypatch, "exit 2")
+    assert done.returncode == 0
+    assert "systemMessage" in json.loads(done.stdout)
+
+
+def test_a_working_hook_output_is_passed_through_unchanged(tmp_path, monkeypatch):
+    decision = '{"systemMessage": "looks safe"}'
+    done = _run_hook_command(tmp_path, monkeypatch, f"echo '{decision}'")
+    assert done.returncode == 0
+    assert done.stdout.strip() == decision

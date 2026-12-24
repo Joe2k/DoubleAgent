@@ -848,3 +848,35 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - In that case the Code Analyst wrote refs as `source:src/utils/swap.js:3` and the evidence check dropped all ten of
   its findings, so no code evidence reached the Investigator in round 1. Without the `source:` prefix, 9 of the 10
   pass.
+
+## 2026-12-24 — Seccomp starts from podman's default allowlist
+
+- Our seccomp file was `defaultAction: SCMP_ACT_ALLOW` with one block rule, so it was looser than podman's own
+  profile. It is now podman's default allowlist (anything unlisted is refused) plus one `SCMP_ACT_ERRNO` rule that
+  blocks 17 calls, and rules for `clone` and `clone3` (last point below). The first version blocked nine
+  (`unshare`, `setns`, `mount`, `umount2`, `pivot_root`, `keyctl`, `add_key`, `request_key`, `bpf`).
+  `ptrace` and `process_vm_readv` stay allowed, so strace still works.
+- Source: `/usr/share/containers/seccomp.json` from `containers-common-0.69.2-1.fc45` in the `da` VM (podman 6.2.1),
+  the profile the project's podman actually uses. The file comes from the containers/common project, Apache-2.0;
+  JSON has no comments, so the license note lives here. Made by a one-off script: drop the nine names from every rule,
+  drop rules left empty, append the block rule. The fix in the last point added the other eight names and the
+  clone rules.
+- `tests/sandbox/test_seccomp.py` checks the default action, the blocks and strace's syscalls. The VM podman suite
+  (46 tests, real strace and sink runs) passes under the new profile. Recorded eval runs stay as they are.
+- Podman's profile allows `clone` and `clone3` unconditionally and the new mount calls, so a process could make a
+  user namespace and mount inside it, past the `unshare`/`mount` blocks. The block rule now also lists `fsopen`,
+  `fsconfig`, `fsmount`, `fspick`, `move_mount`, `open_tree`, `mount_setattr` and `umount`. `clone` is allowed only
+  when none of the `CLONE_NEW*` flags are set (the same filter Docker's default profile uses). `clone3` returns
+  ENOSYS, so glibc falls back to `clone`, whose flags the filter can read.
+
+## 2026-12-24 — The sandbox runs under a podman machine VM
+
+- The install check runs podman in a VM that shares only the data folder. A spike on macOS found three blockers; with
+  them fixed, `doubleagent check npm:ms@2.1.3` ran end to end in the VM.
+- Seccomp profile: podman opens the path inside the VM, so `podman.seccomp_profile()` copies the packaged profile to
+  `<data folder>/seccomp.json` (atomic write, only when missing or different) and passes that path.
+- Mounted temp folders (sink logs, resolve, metadata and phase output) were under the OS temp dir, which the VM can't
+  see. They now live in `scratch_dir()` = `<data folder>/tmp`. `data_home()` moved to `sandbox/paths.py`; `runner`
+  still exports it.
+- `prlimit` is a Linux-only host tool. The 64 MiB file-size limit is now set by a `sh -c 'ulimit -f …'` wrapper
+  that then runs `podman start --attach`; same limit as before.

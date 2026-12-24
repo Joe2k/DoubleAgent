@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 from time import monotonic
 
+from doubleagent.sandbox.arch import arch
 from doubleagent.schemas import BehaviorReport, PhaseResult, RunParams, Sample
 
 IMAGE = "localhost/doubleagent-observed"
@@ -60,7 +61,7 @@ def run_fixture(output_dir: Path) -> tuple[BehaviorReport, Path]:
         "--name",
         name,
         "--pull=never",
-        "--arch=arm64",
+        f"--arch={arch()}",
         "--network=none",
         "--http-proxy=false",
         "--read-only",

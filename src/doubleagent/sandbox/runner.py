@@ -15,10 +15,12 @@ from pathlib import Path
 
 from doubleagent.sandbox import canaries, podman, staging
 from doubleagent.sandbox.base import refuse_sandbox_env
+from doubleagent.sandbox.paths import data_home, scratch_dir
 from doubleagent.schemas import PhaseResult, RunParams, Sample
 
-SAMPLES = Path(__file__).parents[3] / "data" / "samples"
-RUNS = Path(__file__).parents[3] / "runs" / "sandbox"
+_HOME = data_home()
+SAMPLES = _HOME / "data" / "samples"
+RUNS = _HOME / "runs" / "sandbox"
 DEPS = RUNS.parent / "deps"
 _IMAGE = "localhost/doubleagent-target:latest"
 _MAX_ARTIFACT = 96 * 1024 * 1024
@@ -262,7 +264,7 @@ def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
         else [item["name"] + item["spec"] for item in declared]
     )
     output_name = "package-lock.json" if npm else "pip-report.json"
-    with tempfile.TemporaryDirectory(prefix="da-resolve-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="da-resolve-", dir=scratch_dir()) as tmp:
         output = Path(tmp)
         result = podman.run_online(
             _IMAGE,
@@ -300,7 +302,7 @@ def resolve_dependencies(sample: Sample, declared: list[dict]) -> Path:
 def _declared(sample: Sample) -> list[dict]:
     """Every dependency the sample declares, read without network by metadata.py."""
     with (
-        tempfile.TemporaryDirectory(prefix="da-meta-") as tmp,
+        tempfile.TemporaryDirectory(prefix="da-meta-", dir=scratch_dir()) as tmp,
         podman.ensure_sink() as sink,
     ):
         output = Path(tmp)
@@ -412,7 +414,9 @@ def run_in_sandbox(sample: Sample, params: RunParams | None = None) -> RawRun:
                 podman.ensure_sink() as sink,
             ):
                 for phase in _phases(sample, params):
-                    phase_out = Path(tempfile.mkdtemp(prefix="da-phase-"))
+                    phase_out = Path(
+                        tempfile.mkdtemp(prefix="da-phase-", dir=scratch_dir())
+                    )
                     started = time.monotonic()
                     try:
                         remaining = total_deadline - time.monotonic()

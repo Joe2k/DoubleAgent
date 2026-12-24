@@ -12,6 +12,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from doubleagent.sandbox.arch import NPM_CPU, arch
+
 MAX_METADATA = 2 * 1024 * 1024
 MAX_PACKAGE = 64 * 1024 * 1024
 _NPM_NAME = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9._-]+", re.IGNORECASE)
@@ -182,9 +184,11 @@ def stage_npm_lock(declared: list[dict], lock_bytes: bytes, cache: Path) -> Path
 
 
 def _runs_here(entry: dict) -> bool:
-    """Whether a lockfile entry's os/cpu/libc fields allow the sandbox's linux/arm64
-    glibc, by npm's rules: "!x" excludes x, otherwise the list must name it."""
-    for field, here in (("os", "linux"), ("cpu", "arm64"), ("libc", "glibc")):
+    """Whether a lockfile entry's os/cpu/libc fields allow the sandbox's linux glibc on
+    its chip (`arch()`), by npm's rules: "!x" excludes x, otherwise the list
+    must name it."""
+    cpu = NPM_CPU[arch()]
+    for field, here in (("os", "linux"), ("cpu", cpu), ("libc", "glibc")):
         allowed = entry.get(field)
         if isinstance(allowed, str):
             allowed = [allowed]

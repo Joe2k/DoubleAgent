@@ -37,7 +37,11 @@ def main(argv: list[str] | None = None) -> None:
     check = sub.add_parser(
         "check", help="judge named packages live with one arm and print each verdict"
     )
-    check.add_argument("names", nargs="+", help="names or ids, e.g. ppt-creator tqdm")
+    check.add_argument(
+        "names",
+        nargs="+",
+        help="names, ids or registry packages, e.g. ppt-creator npm:axios@1.7.9",
+    )
     check.add_argument(
         "--arm",
         default="specialists",
@@ -49,6 +53,9 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="run the sandbox again instead of using the recorded run",
     )
+
+    saved = sub.add_parser("cache").add_subparsers(dest="cache_cmd", required=True)
+    saved.add_parser("clear", help="remove every saved package verdict")
 
     evaluate = sub.add_parser("eval").add_subparsers(dest="eval_cmd", required=True)
     run = evaluate.add_parser("run", help="run arms on a split, one JSON per attempt")
@@ -125,6 +132,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "check":
         _check(parser, args)
         return
+    if args.cmd == "cache":
+        _cache_clear()
+        return
     if args.cmd == "eval" and args.eval_cmd == "report":
         _eval_report(parser, args)
         return
@@ -192,6 +202,7 @@ def _eval_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
 
 def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     from doubleagent import check
+    from doubleagent.install import registry
 
     if os.environ.get("PYTHONHASHSEED") != "0":
         parser.error(
@@ -199,8 +210,15 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         )
     try:
         check.run(args.names, args.arm, args.budget, args.fresh)
-    except ValueError as e:
+    except (ValueError, registry.NotFound, registry.Unsupported) as e:
         parser.error(str(e))
+
+
+def _cache_clear() -> None:
+    from doubleagent.install import cache
+
+    count = cache.clear(cache.home())
+    print(f"Removed {count} saved verdict{'' if count == 1 else 's'}.")
 
 
 def _eval_report(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

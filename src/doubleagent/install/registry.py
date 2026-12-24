@@ -256,7 +256,7 @@ def _extension(filename: str) -> str:
     return ".tar.gz" if _is_sdist(filename) else ".whl"
 
 
-def _safe(name: str) -> str:
+def safe_file_name(name: str) -> str:
     return _UNSAFE_NAME.sub("_", name)
 
 
@@ -276,7 +276,9 @@ def _write_atomically(path: Path, data: bytes) -> None:
 def _store_sample(
     spec: PackageSpec, version: str, extension: str, data: bytes, samples_dir: Path
 ) -> Sample:
-    sample_id = f"{spec.ecosystem}/{_safe(spec.name)}-{_safe(version)}"
+    sample_id = (
+        f"{spec.ecosystem}/{safe_file_name(spec.name)}-{safe_file_name(version)}"
+    )
     artifact = sample_id + extension
     path = samples_dir / artifact
     path.parent.mkdir(parents=True, exist_ok=True)

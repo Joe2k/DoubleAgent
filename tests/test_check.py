@@ -198,3 +198,54 @@ def test_a_budget_stop_keeps_the_verdicts_that_finished():
 
     assert finish(stopped()) == ([done], True)
     assert finish(fine()) == ([done], False)
+
+
+def test_registry_names_go_through_the_registry(monkeypatch, tmp_path):
+    from doubleagent import check
+    from doubleagent.install import registry
+    from doubleagent.sandbox import runner
+
+    fetched = _sample("npm/axios-1.7.9")
+    calls = []
+
+    def fake_fetch(spec, samples_dir):
+        calls.append((spec, samples_dir))
+        return fetched
+
+    monkeypatch.setattr(registry, "fetch", fake_fetch)
+    dev = Manifest(split="dev", seed=0, samples=[_sample("npm/ppt-creator-1.0.0")])
+    picked = check.resolve(["npm:axios@1.7.9", "ppt-creator"], [dev])
+    assert [s.id for s in picked] == ["npm/axios-1.7.9", "npm/ppt-creator-1.0.0"]
+    assert calls[0][0].name == "axios" and calls[0][1] == runner.SAMPLES
+
+
+def test_registry_verdicts_show_no_truth():
+    sample = _sample("npm/axios-1.7.9", label="Safe").model_copy(
+        update={"dataset": "registry"}
+    )
+    text = describe(sample, _attempt(label_true="Safe", label_final="Malicious"))
+    assert "MALICIOUS" in text
+    assert "truth" not in text and "right" not in text and "wrong" not in text
+
+
+def test_judge_writes_narration_to_the_given_stream(capsys):
+    from io import StringIO
+
+    from doubleagent.check import Narrator
+
+    out = StringIO()
+    Narrator(out).say("Sandbox", "runs x")
+    assert "Sandbox" in out.getvalue() and "runs x" in out.getvalue()
+    assert capsys.readouterr().out == ""
+
+
+def test_cache_clear_says_how_many_it_removed(monkeypatch, tmp_path, capsys):
+    from doubleagent.cli import main
+    from doubleagent.install import cache
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    (tmp_path / "doubleagent" / "verdicts" / "npm" / "x").mkdir(parents=True)
+    (tmp_path / "doubleagent" / "verdicts" / "npm" / "x" / "1.json").write_text("{}")
+    main(["cache", "clear"])
+    assert capsys.readouterr().out == "Removed 1 saved verdict.\n"
+    assert cache.clear(cache.home()) == 0

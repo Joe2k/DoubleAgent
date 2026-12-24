@@ -9,12 +9,13 @@ wrapper (each run and what it saw) and the harness's final evidence check.
 import asyncio
 import json
 import logging
+import sys
 import tempfile
 import textwrap
 import time
 from collections.abc import Coroutine, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from pydantic import BaseModel
 from strands import Agent
@@ -27,6 +28,7 @@ from strands.models import Model
 
 from doubleagent.agents.prompts import Findings
 from doubleagent.eval import dataset, harness
+from doubleagent.install import registry
 from doubleagent.runtime import Runtime
 from doubleagent.sandbox import runner
 from doubleagent.sandbox.base import MAX_READ_LINES, Sandbox
@@ -50,6 +52,9 @@ ROLES = {
 }
 
 
+REGISTRY_PREFIXES = ("npm:", "pypi:")
+
+
 def find_samples(names: list[str], manifests: list[Manifest]) -> list[Sample]:
     """Each name's sample: an exact id, or the one sample with that name."""
     picked = []
@@ -59,6 +64,17 @@ def find_samples(names: list[str], manifests: list[Manifest]) -> list[Sample]:
             found = ", ".join(sorted(hits)) if hits else "no sample"
             raise ValueError(f"{name!r}: {found}; pass one id")
         picked.extend(hits.values())
+    return picked
+
+
+def resolve(names: list[str], manifests: list[Manifest]) -> list[Sample]:
+    """Each name's sample: `npm:`/`pypi:` names are downloaded, others are dataset names."""
+    picked = []
+    for name in names:
+        if name.startswith(REGISTRY_PREFIXES):
+            picked.append(registry.fetch(registry.parse_spec(name), runner.SAMPLES))
+        else:
+            picked.extend(find_samples([name], manifests))
     return picked
 
 
@@ -124,12 +140,11 @@ def describe(sample: Sample, attempt: Attempt) -> str:
     head = f"{sample.name} {sample.version} ({sample.ecosystem})"
     if attempt.label_final is None:
         return f"{head}\n  no verdict   {attempt.outcome}: {attempt.error}\n"
-    mark = "right" if attempt.outcome == "correct" else "wrong"
-    lines = [
-        head,
-        f"  verdict      {attempt.label_final.upper()}   truth "
-        + f"{attempt.label_true.upper()}  ->  {mark}",
-    ]
+    verdict = f"  verdict      {attempt.label_final.upper()}"
+    if sample.dataset != "registry":  # a registry sample has no known true label
+        mark = "right" if attempt.outcome == "correct" else "wrong"
+        verdict += f"   truth {attempt.label_true.upper()}  ->  {mark}"
+    lines = [head, verdict]
     if attempt.rules_fired:
         lines.append(f"  hard rules   {', '.join(attempt.rules_fired)}")
     if v := attempt.verdict:
@@ -153,14 +168,16 @@ def describe(sample: Sample, attempt: Attempt) -> str:
 class Narrator:
     """Prints `[  12s] Who           what`, and a dot line when quiet for 10 s."""
 
-    def __init__(self) -> None:
+    def __init__(self, out: TextIO | None = None) -> None:
+        self.out = out or sys.stdout
         self.started = self.last = time.monotonic()
 
     def say(self, who: str, what: str) -> None:
         if not what:
             return
         self.last = time.monotonic()
-        print(f"[{self.last - self.started:4.0f}s] {who:<16}{what}", flush=True)
+        line = f"[{self.last - self.started:4.0f}s] {who:<16}{what}"
+        print(line, file=self.out, flush=True)
 
     async def keep_alive(self) -> None:
         while True:
@@ -279,16 +296,26 @@ def finish(work: Coroutine[Any, Any, list[Attempt]]) -> tuple[list[Attempt], boo
         return e.attempts, True
 
 
-def run(names: list[str], arm: str, budget: float, fresh: bool) -> None:
-    """Judge `names` with `arm`, narrating; raises ValueError on an unknown name."""
-    manifests = [
+def load_manifests() -> list[Manifest]:
+    return [
         dataset.load(split)
         for split in ("dev", "test", "redteam")
         if (dataset.MANIFEST_DIR / f"{split}.json").exists()
     ]
-    picked = {s.id: s for s in find_samples(names, manifests)}
+
+
+def judge(
+    samples: list[Sample],
+    arm: str,
+    budget: float,
+    fresh: bool,
+    out: TextIO | None = None,
+) -> list[Attempt]:
+    """Judge `samples` with `arm`, narrating to `out` (stdout by default)."""
+    out = out or sys.stdout
+    picked = {s.id: s for s in samples}
     logging.disable(logging.WARNING)  # library chatter; errors still show
-    narrator = Narrator()
+    narrator = Narrator(out)
     check = harness.load_function(harness.VALIDATE_FINDINGS)
 
     def final_check(
@@ -302,13 +329,14 @@ def run(names: list[str], arm: str, budget: float, fresh: bool) -> None:
 
     cache = runner.RUNS
     with tempfile.TemporaryDirectory(prefix="da-check-") as tmp:
-        out = Path(tmp)
+        work_dir = Path(tmp)
         if fresh:  # an empty run cache: the sandbox really runs
-            runner.RUNS = out / "sandbox"
+            runner.RUNS = work_dir / "sandbox"
             runner.RUNS.mkdir()
-        manifest = Manifest(split="dev", seed=0, samples=list(picked.values()))
-        (out / "dev.json").write_text(manifest.model_dump_json())
-        print(f"Judging {', '.join(s.name for s in picked.values())} with {arm}.\n")
+        manifest = Manifest(split="dev", seed=0, samples=samples)
+        (work_dir / "dev.json").write_text(manifest.model_dump_json())
+        names = ", ".join(s.name for s in samples)
+        print(f"Judging {names} with {arm}.\n", file=out)
         with RealSandbox(picked) as real:
 
             async def work() -> list[Attempt]:
@@ -321,8 +349,8 @@ def run(names: list[str], arm: str, budget: float, fresh: bool) -> None:
                         budget_usd=budget,
                         sandbox=NarratedSandbox(real, narrator),
                         validate_findings=final_check,
-                        manifest_dir=out,
-                        runs_dir=out,
+                        manifest_dir=work_dir,
+                        runs_dir=work_dir,
                         make_runtime=narrated_runtime(
                             narrator, checked=arm in ("specialists", "followups")
                         ),
@@ -334,8 +362,15 @@ def run(names: list[str], arm: str, budget: float, fresh: bool) -> None:
                 attempts, stopped = finish(work())
             finally:
                 runner.RUNS = cache
-    print()
-    for attempt in attempts:
-        print(describe(picked[attempt.sample_id], attempt))
+    print(file=out)
     if stopped:
-        print(f"Stopped early: the rest would pass the ${budget:.2f} budget.")
+        print(f"Stopped early: the rest would pass the ${budget:.2f} budget.", file=out)
+    return attempts
+
+
+def run(names: list[str], arm: str, budget: float, fresh: bool) -> None:
+    """Judge `names` with `arm`, narrating; raises ValueError on an unknown name."""
+    samples = resolve(names, load_manifests())
+    by_id = {s.id: s for s in samples}
+    for attempt in judge(samples, arm, budget, fresh):
+        print(describe(by_id[attempt.sample_id], attempt))

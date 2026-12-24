@@ -1,90 +1,102 @@
-# DoubleAgent
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
+  <img src="assets/banner-light.png" width="720" alt="DoubleAgent: your device's secret service">
+</picture></p>
 
-Multi-agent malware detection. Strands agents judge whether an npm or PyPI package, MCP server or agent skill is
-Safe or Malicious from its behavior inside a no-network podman sandbox. We compare three multi-agent architectures
-against single-agent, rules-only and GuardDog baselines.
+DoubleAgent is a Claude Code plugin that sets a trap for malicious npm and PyPI packages.
 
-Case files: https://joe2k.github.io/DoubleAgent/ (five packages through every method, step by step, plus every
-test sample's result). Rebuilt with `site/casefiles.py`.
+Before Claude installs a package, we run it in a sandbox made to look like your laptop, with fake SSH keys, fake AWS credentials and a fake internet. `strace` records every file it opens, every program it starts and every server it calls. Three AI agents work through that recording and the source code. If they find malware, Claude stops and shows you the evidence.
 
-## Setup
+<p align="center"><img src="assets/demo.svg" width="680" alt="Example: Claude tries to install ppt-creator and DoubleAgent blocks it"></p>
 
-- Sandbox work needs an arm64 Linux VM with rootless podman. Agents and eval work fine on macOS using the fake sandbox.
-- `uv sync`
-- `cp .env.example .env` and set `OPENROUTER_API_KEY` (never commit `.env`).
-- `./check.sh` runs ruff check, ruff format --check, ty check and pytest (`live` tests are skipped by default).
+`ppt-creator` was a real npm package. It tried to send `/etc/passwd` to a stranger's server while it was installing.
 
-## Check one package
+## Install
 
-Inside the VM, with the samples under `data/samples/` and the manifests under `data/manifests/`:
+You need a Mac and an [OpenRouter](https://openrouter.ai) API key.
 
-```
-PYTHONHASHSEED=0 uv run doubleagent check ppt-creator           # specialists, recorded sandbox run
-PYTHONHASHSEED=0 uv run doubleagent check ppt-creator --fresh   # run the sandbox again first
-PYTHONHASHSEED=0 uv run doubleagent check tqdm --arm pipeline   # single_agent, pipeline, specialists, followups
-```
-
-It prints each step as it happens (sandbox run, every agent tool call, the evidence check, the verdict), then
-the verdict against the true label, with cost and time. No verdict is saved; several names run one
-after another.
-
-## Check installs in Claude Code
-
-Every npm or PyPI package Claude installs is first run in a container inside a local VM. If the agents judge it
-Malicious, Claude asks you before installing and shows the evidence. In unattended runs (no terminal, or
-bypass-permissions mode) it blocks the install instead. If a check fails (podman down, no key, out of time), Claude
-asks, or in unattended runs only shows a note.
-
-You need macOS, plus podman and an OpenRouter key. Linux is untested so far and needs KVM; without KVM it is not
-supported yet. A new package version costs about $0.01 on your key. Nothing is sent to us.
-
-```
+```bash
+brew install uv podman
 uv tool install git+https://github.com/Joe2k/DoubleAgent
 doubleagent setup
+```
+
+Then in Claude Code:
+
+```
 /plugin marketplace add Joe2k/DoubleAgent
 /plugin install install-check@doubleagent
 ```
 
-The first two run in your shell, the last two inside Claude Code. `doubleagent setup` makes a dedicated podman
-machine, builds the sandbox image and saves your key to `~/.config/doubleagent/env`.
+If your terminal can't find `doubleagent`, run `uv tool update-shell` and open a new one. After a reboot, start the sandbox again with `podman machine start doubleagent`.
 
-What is checked: the packages named in the install command, not their dependencies. Runners such as `npx`, `uvx`
-and `pipx run` count as installs, `npm create vite` checks `create-vite`, and `uv run --with X` checks X. Installs
-that name no package (`npm install`, `npm ci`, `pip install` alone) pass with no check and no message. Packages in
-a requirements or constraints file (`pip install -r/-c`) are not checked: Claude shows a note and does not ask.
-Things the hook cannot read or check make Claude ask: `pip install -e`, local paths, tarballs, URLs, git URLs, npm
-aliases, custom registries, and commands it cannot parse.
+## How it works
 
-Custom registries are found in the command's flags, in `NAME=value` settings in front of it or exported earlier in
-the same command, in the environment (npm, pip and uv variables), in `.npmrc` in the session folder and your home
-folder, and in your pip config. Not read: an `.npmrc` in a folder the command `cd`s into or in a parent project
-folder, and uv's `uv.toml` or `[[tool.uv.index]]` settings.
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.png">
+  <img alt="The package runs in a sandbox with fake credentials and a fake internet while every system call is recorded. AI agents read the evidence and decide if it is malicious or safe." src="assets/architecture-light.png">
+</picture></p>
 
-Set `DOUBLEAGENT_ON_MALICIOUS=deny` in `~/.config/doubleagent/env` to block Malicious installs even when you are
-there to answer. A custom `DOUBLEAGENT_HOME` must be set in your shell profile, not in that file.
+The package runs in a locked-down container, inside a virtual machine that can't see your files. Every key in there is bait. If one turns up at the fake internet, the package is malicious, whatever the agents think.
 
-A check that runs out of time is not cleaned up when the hook exits: its temp folder and its containers and volumes
-in the VM stay. `podman --connection doubleagent system prune` clears them.
+`ppt-creator` left 16,553 lines of `strace` output. The trace analyst searches them while the code analyst reads the source. Both must quote their evidence, and we check each quote against the real trace and code, because models make things up. The investigator then decides using only the quotes that hold up.
 
-The packages are real and may be malware. They run on your machine, inside the container, inside the VM. The check
-lowers the risk but is not a guarantee: malware can hide during the run, or talk the agents into Safe.
+A new package takes about a minute and costs about a cent. After that, the answer is saved.
 
-`doubleagent cache clear` forgets the saved verdicts.
+## Does it work?
 
-## Layout
+Mostly. We ran it three times on 60 malicious and 41 safe samples: npm and PyPI packages, MCP servers and Claude skills.
 
+| | malware caught | safe ones flagged by mistake |
+|:--|:-:|:-:|
+| DoubleAgent | 89% | 2% |
+| one AI agent | 81% | 0% |
+| [GuardDog](https://github.com/DataDog/guarddog) | 83% | 90% |
+
+It caught every malicious MCP server (all 7), 94% of PyPI malware and 88% on npm. Skills are harder: it caught 71%, against 13% for one AI agent. The [project site](https://joe2k.github.io/DoubleAgent/) shows what the agents saw and said.
+
+## What to know first
+
+- It misses some malware, especially packages that can tell they're in a sandbox.
+- The plugin checks the npm and PyPI packages named in a command, `npx` and `uvx` included. Their dependencies usually run in the sandbox too, but we don't read their source. It doesn't check a plain `npm install`, `npm ci`, `pip install -r`, or MCP servers and skills you add to Claude.
+- Claude asks you before it installs malware, or anything we couldn't check. If it can't ask, for example because permission prompts are off, malware is blocked and unchecked packages go through with a note.
+- If Claude Code can't find `doubleagent`, nothing is checked and you only get a note.
+- Parts of the code and the trace go to OpenRouter, on your key.
+
+<details>
+<summary>Other commands, and how to uninstall</summary>
+<br>
+
+```bash
+doubleagent check npm:axios      # check a package yourself
+doubleagent cache clear          # forget saved results
+doubleagent setup --replace-key  # change your OpenRouter key
 ```
-src/doubleagent/
-  schemas.py   shared contracts (Sample, RunParams, BehaviorReport, Verdict, Attempt, ...)
-  runtime.py   shared runtime helpers
-  cli.py       `doubleagent` entry point
-  check.py     `doubleagent check`: one package, live, step by step
-  sandbox/     Sandbox protocol, FakeSandbox, MCP server (run_sample, search_trace, ...)
-  agents/      Strands agents: pipeline, specialists, followups
-  eval/        dataset, baselines, runner, analysis
-  install/     install check: command parser, hook, registry downloads, verdict cache, setup
-plugin/          Claude Code plugin; its hook runs `doubleagent hook` before each Bash command
-.claude-plugin/  marketplace.json: the "doubleagent" marketplace that lists the plugin
-lib/llm-compat/  course LLM record/replay library (path dependency)
-tests/
+
+If you'd rather block malicious packages than be asked, add `DOUBLEAGENT_ON_MALICIOUS=deny` to `~/.config/doubleagent/env`.
+
+To uninstall, run `/plugin uninstall install-check@doubleagent` in Claude Code, then:
+
+```bash
+uv tool uninstall doubleagent
+podman machine rm -f doubleagent
+rm -rf ~/.config/doubleagent ~/.local/state/doubleagent ~/.cache/doubleagent
 ```
+
+</details>
+
+<details>
+<summary>Working on the code</summary>
+<br>
+
+```bash
+uv sync
+cp .env.example .env   # add your OPENROUTER_API_KEY
+./check.sh
+```
+
+The sandbox tests need an arm64 Linux VM with rootless podman. The drawings are Excalidraw files in `assets/`.
+
+</details>
+
+We made this for CS 686. The license is [MIT](LICENSE), except for the course library in `lib/llm-compat/`.

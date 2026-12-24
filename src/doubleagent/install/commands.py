@@ -108,14 +108,18 @@ FILE_FLAGS = {
 }
 # The flag that names the package a runner runs, in place of its first argument.
 PACKAGE_FLAGS = {"npm": {"-p", "--package"}, "pypi": {"--from", "--spec"}}
-# uvx --with and uv run --with add packages next to the one they run.
-EXTRA_PACKAGE_FLAGS = {"--with"}
+# uv's --with (-w) adds packages next to the one it runs; npm's -w is a workspace.
+UV_WITH_FLAGS = {"--with", "-w"}
+EXTRA_PACKAGE_FLAGS = {"npm": set(), "pypi": UV_WITH_FLAGS}
+# A comma that separates packages, not one inside [extras] as in rich[a,b].
+PACKAGE_LIST_COMMA = re.compile(r",(?![^\[]*\])")
 # uv run's own flags that take a value, besides pip's and uv's global ones.
 UV_RUN_VALUE_FLAGS = {
     "--extra", "--group", "--package", "--env-file", "--with-requirements", "--index",
     "--default-index",
 }  # fmt: skip
 # Value flags whose value is a folder, a workspace or a setting, never a package.
+# -t is pip's --target; npm's -t is --tag, whose value is not a package either.
 NON_PACKAGE_VALUE_FLAGS = {
     "--prefix", "-w", "--workspace", "--filter", "-C", "--dir", "--cwd", "--target", "-t",
     "--config-settings", "--directory", "--project", "--python", "-p", "--omit", "--include",
@@ -387,10 +391,27 @@ def _skip_flags(words: list[str], value_flags: set[str]) -> list[str]:
 
 def _takes_value(word: str, value_flags: set[str]) -> bool:
     """Whether the word is a flag whose value is the next word."""
+    option = _value_option(word, value_flags)
+    return option is not None and option[1] is None
+
+
+def _value_option(word: str, value_flags: set[str]) -> tuple[str, str | None] | None:
+    """The value-taking flag in the word and its value, None when the next word holds it.
+
+    getopt's rule: in a short cluster the first value-taking letter takes the rest of
+    the word, so -tout is -t out and -Dw is -D, then -w with the next word.
+    """
     if word.startswith("--"):
-        return word in value_flags
-    # A short cluster such as -Hu takes its value for the last letter.
-    return word.startswith("-") and len(word) > 1 and f"-{word[-1]}" in value_flags
+        name, equals, value = word.partition("=")
+        if name not in value_flags:
+            return None
+        return name, value if equals else None
+    if not word.startswith("-"):
+        return None
+    for end, letter in enumerate(word[1:], start=2):
+        if f"-{letter}" in value_flags:
+            return f"-{letter}", word[end:] or None
+    return None
 
 
 def _find_install(words: list[str]) -> _Install | Unchecked | None:
@@ -484,30 +505,40 @@ def _find_python_install(program: str, rest: list[str]) -> _Install | Unchecked 
 
 def _uv_run_install(flags: list[str], rest: list[str]) -> _Install | Unchecked | None:
     """uv run installs only its --with packages; the words after its own flags are the script's."""
-    value_flags = PYPI_VALUE_FLAGS | UV_RUN_VALUE_FLAGS | EXTRA_PACKAGE_FLAGS
+    value_flags = PYPI_VALUE_FLAGS | UV_RUN_VALUE_FLAGS | UV_WITH_FLAGS
     options, _ = _leading_flags(rest, value_flags)
-    packages = _with_packages(_flag_values(options, EXTRA_PACKAGE_FLAGS))
-    if packages:
-        return _Install("pypi", packages, value_flags, leading_flags=flags + options)
-    if _flag_values(rest, EXTRA_PACKAGE_FLAGS):  # --with after a flag we do not know
+    given = [value for _, value in _options(options, UV_WITH_FLAGS, value_flags)]
+    # Looking only for --with, anywhere: more means one sat behind a flag we do not know.
+    mentioned = _options(rest, UV_WITH_FLAGS, UV_WITH_FLAGS)
+    if len(mentioned) > len(given):
         return _unreadable(["uv", *flags, "run", *rest])
-    return None
+    if not given:
+        return None
+    packages = _with_packages(given)
+    return _Install("pypi", packages, value_flags, leading_flags=flags + options)
 
 
 def _with_packages(values: list[str]) -> list[str]:
-    """--with rich,httpx names two packages."""
-    return [name for value in values for name in value.split(",")]
+    """--with rich,httpx names two packages; rich[a,b] stays one."""
+    return [name for value in values for name in PACKAGE_LIST_COMMA.split(value)]
 
 
-def _flag_values(args: list[str], flags: set[str]) -> list[str]:
-    """The values given to these flags, as --flag value or --flag=value."""
-    values: list[str] = []
-    remaining = iter(args)
-    for arg in remaining:
-        flag, _, value = arg.partition("=")
-        if flag in flags:
-            values.append(value or next(remaining, ""))
-    return values
+def _options(
+    args: list[str], wanted: set[str], value_flags: set[str]
+) -> list[tuple[str, str]]:
+    """Each (flag, value) for the wanted flags, reading the words with value_flags."""
+    found: list[tuple[str, str]] = []
+    words = iter(args)
+    for word in words:
+        option = _value_option(word, value_flags)
+        if option is None:
+            continue
+        flag, value = option
+        if value is None:
+            value = next(words, "")
+        if flag in wanted:
+            found.append((flag, value))
+    return found
 
 
 def _leading_flags(
@@ -526,34 +557,43 @@ def _read_targets(install: _Install) -> list[PackageSpec | Unchecked]:
 
 def _install_targets(install: _Install) -> list[PackageSpec | Unchecked]:
     found: list[PackageSpec | Unchecked] = []
+    value_flags = set(FILE_FLAGS) | install.value_flags
     args = iter(install.args)
     for arg in args:
-        flag, _, inline_value = arg.partition("=")
+        option = _value_option(arg, value_flags)
+        if option is None:
+            if not arg.startswith("-"):
+                found.append(_classify(install.ecosystem, arg))
+            continue
+        flag, value = option
+        if value is None:
+            value = next(args, "")
         if flag in FILE_FLAGS:
-            value = inline_value or next(args, "")
             found.append(Unchecked(f"{flag} {value}".strip(), FILE_FLAGS[flag]))
-        elif _takes_value(arg, install.value_flags):
-            next(args, None)
-        elif not arg.startswith("-"):
-            found.append(_classify(install.ecosystem, arg))
     return found
 
 
 def _runner_targets(install: _Install) -> list[PackageSpec | Unchecked]:
+    package_flags = PACKAGE_FLAGS[install.ecosystem]
+    extra_flags = EXTRA_PACKAGE_FLAGS[install.ecosystem]
+    value_flags = package_flags | extra_flags | install.value_flags
     named: list[str] = []
     extras: list[str] = []
     first_positional: str | None = None
     args = iter(install.args)
     for arg in args:
-        flag, _, inline_value = arg.partition("=")
-        if flag in PACKAGE_FLAGS[install.ecosystem]:
-            named.append(inline_value or next(args, ""))
-        elif flag in EXTRA_PACKAGE_FLAGS:
-            extras.extend(_with_packages([inline_value or next(args, "")]))
-        elif _takes_value(arg, install.value_flags):
-            next(args, None)
-        elif not arg.startswith("-") and first_positional is None:
-            first_positional = arg
+        option = _value_option(arg, value_flags)
+        if option is None:
+            if not arg.startswith("-") and first_positional is None:
+                first_positional = arg
+            continue
+        flag, value = option
+        if value is None:
+            value = next(args, "")
+        if flag in package_flags:
+            named.append(value)
+        elif flag in extra_flags:
+            extras.extend(_with_packages([value]))
     if not named and first_positional:
         named = [first_positional]
     return [_classify(install.ecosystem, text) for text in named + extras if text]
@@ -587,13 +627,9 @@ def _unchecked_reason(ecosystem: str, arg: str) -> str | None:
 
 
 def _flag_sources(args: list[str], flags: set[str]) -> list[Source]:
-    found: list[Source] = []
-    remaining = iter(args)
-    for arg in remaining:
-        flag, _, value = arg.partition("=")
-        if flag in flags:
-            found.append((f"the command's {flag}", value or next(remaining, "")))
-    return found
+    return [
+        (f"the command's {flag}", url) for flag, url in _options(args, flags, flags)
+    ]
 
 
 def _env_sources(env: Mapping[str, str], names: list[str]) -> list[Source]:

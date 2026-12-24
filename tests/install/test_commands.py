@@ -278,6 +278,31 @@ CASES = [
     # create keeps what is not a package name as it is
     ("bun create user/repo", [Unchecked("user/repo", "a git URL")]),
     ("npm init ./x", [Unchecked("./x", "a local path")]),
+    # getopt: the first value-taking letter of a short cluster takes the rest of the word
+    ("pip install -tout x", [pypi("x")]),
+    ("pip install -t./target x", [pypi("x")]),
+    ("pip install -Ck=t x", [pypi("x")]),
+    ("npm i -tlatest react", [npm("react")]),
+    ("sudo -uroot npm i x", [npm("x")]),
+    ("pip install -rreq.txt", [Unchecked("-r req.txt", "a requirements file")]),
+    # commas inside [extras] do not split packages
+    ("uv run --with 'rich[a,b]' s.py", [pypi("rich")]),
+    ("uvx --with 'rich[a,b],httpx' ruff", [pypi("ruff"), pypi("rich"), pypi("httpx")]),
+    # uv's -w is --with; npm's -w is a workspace
+    ("uv run -w rich s.py", [pypi("rich")]),
+    ("uv run -wrich s.py", [pypi("rich")]),
+    ("uvx -w rich ruff", [pypi("ruff"), pypi("rich")]),
+    ("uv tool run -w rich ruff", [pypi("ruff"), pypi("rich")]),
+    ("npx -w web cowsay", [npm("cowsay")]),
+    # a --with that uv run's own flags did not reach is reported
+    (
+        "uv run --with rich --resolution lowest --with httpx s.py",
+        [unreadable("uv run --with rich --resolution lowest --with httpx s.py")],
+    ),
+    (
+        "uv run --only-group dev --with rich s.py",
+        [unreadable("uv run --only-group dev --with rich s.py")],
+    ),
 ]
 
 
@@ -300,6 +325,7 @@ def test_unreadable_package_name() -> None:
         "pip install --index-url https://x y",
         "pip install -i https://x y",
         "pip install --extra-index-url https://x y",
+        "pip install -ihttps://x y",
     ],
 )
 def test_custom_registry_in_command(tmp_path: Path, command: str) -> None:

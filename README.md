@@ -35,8 +35,8 @@ Malicious, Claude asks you before installing and shows the evidence. In unattend
 bypass-permissions mode) it blocks the install instead. If a check fails (podman down, no key, out of time), Claude
 asks, or in unattended runs only shows a note.
 
-You need macOS, or Linux with KVM, plus podman and an OpenRouter key. A new package version costs about $0.01 on
-your key. Nothing is sent to us.
+You need macOS, plus podman and an OpenRouter key. Linux is untested so far and needs KVM; without KVM it is not
+supported yet. A new package version costs about $0.01 on your key. Nothing is sent to us.
 
 ```
 uv tool install git+https://github.com/Joe2k/DoubleAgent
@@ -48,10 +48,19 @@ doubleagent setup
 The first two run in your shell, the last two inside Claude Code. `doubleagent setup` makes a dedicated podman
 machine, builds the sandbox image and saves your key to `~/.config/doubleagent/env`.
 
-What is checked: the packages named in the install command, not their dependencies. Installs that name no package
-(`npm install`, `npm ci`, `pip install` alone) pass with no check and no message. Things the hook cannot read or
-check make Claude ask: `pip install -r/-c/-e`, local paths, tarballs, URLs, git URLs, npm aliases, custom
-registries, and commands it cannot parse.
+What is checked: the packages named in the install command, not their dependencies. Runners such as `npx`,
+`uvx` and `pipx run` count as installs. Installs that name no package (`npm install`, `npm ci`, `pip install`
+alone) pass with no check and no message. Packages in a requirements or constraints file (`pip install -r/-c`) are
+not checked: Claude shows a note and does not ask. Things the hook cannot read or check make Claude ask: `pip
+install -e`, local paths, tarballs, URLs, git URLs, npm aliases, custom registries, and commands it cannot parse.
+
+Custom registries are found in the command's flags, in `NAME=value` settings in front of it, in the environment
+(npm, pip and uv variables), in `.npmrc` in the session folder and your home folder, and in your pip config. Not
+read: an `.npmrc` in a folder the command `cd`s into or in a parent project folder, and uv's `uv.toml` or
+`[[tool.uv.index]]` settings.
+
+Set `DOUBLEAGENT_ON_MALICIOUS=deny` in `~/.config/doubleagent/env` to block Malicious installs even when you are
+there to answer. A custom `DOUBLEAGENT_HOME` must be set in your shell profile, not in that file.
 
 The packages are real and may be malware. They run on your machine, inside the container, inside the VM. The check
 lowers the risk but is not a guarantee: malware can hide during the run, or talk the agents into Safe.
@@ -69,7 +78,8 @@ src/doubleagent/
   sandbox/     Sandbox protocol, FakeSandbox, MCP server (run_sample, search_trace, ...)
   agents/      Strands agents: pipeline, specialists, followups
   eval/        dataset, baselines, runner, analysis
-plugin/        Claude Code plugin; its hook runs `doubleagent hook` before each Bash command
+  install/     install check: command parser, hook, registry downloads, verdict cache, setup
+plugin/          Claude Code plugin; its hook runs `doubleagent hook` before each Bash command
 .claude-plugin/  marketplace.json: the "doubleagent" marketplace that lists the plugin
 lib/llm-compat/  course LLM record/replay library (path dependency)
 tests/

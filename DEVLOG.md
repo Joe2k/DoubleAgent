@@ -893,8 +893,19 @@ Four review rounds over the whole PR; each finding fixed with a test.
   someone can answer and blocks when unattended (no terminal, or bypass-permissions mode).
 - Shipped as `plugin/` plus a marketplace file at the repo root. The tool installs from git
   (`uv tool install`), and the `lib/llm-compat` path dependency resolves in that install.
-- Verified so far: unit tests, and the macOS VM spike, where a fresh check of `npm:ms@2.1.3` gave SAFE in 34 s for
-  $0.007. The end-to-end run inside Claude Code is still to do.
+- Verified: unit tests; the macOS VM spike, where a fresh check of `npm:ms@2.1.3` gave SAFE in 34 s for $0.007;
+  and an end-to-end run inside Claude Code (headless `claude -p` with `--plugin-dir`), where the hook ran and
+  checked `ms@2.1.2` fresh.
+- Final review fixes. The parser now reads installer flags before the install word, `timeout`, `xargs` and
+  `corepack` prefixes, and more runners (`uvx`, `uv tool`, `pipx run`, `npm exec`, `yarn dlx`, `bun x`). An
+  installer with an install word it cannot read is reported instead of passed. Custom registries also come from
+  `NAME=value` settings in front of the command, uv's index variables and the macOS pip config.
+- Each package check runs in a daemon thread bounded by the time left; a check that runs out of time is named, and
+  so is every package after it. No check starts after a Malicious verdict. The hook checks only through the
+  DoubleAgent VM (`CONTAINER_CONNECTION`), and `doubleagent check` loads the user config, so it does too.
+- Requirements and constraints files give a note, not a question. `DOUBLEAGENT_ON_MALICIOUS=deny` blocks Malicious
+  even when someone could answer. npm `18`, `4.x` and `>=1.2.3` resolve to the highest match. Setup refuses a data
+  folder that holds anything but DoubleAgent's own entries.
 
 ## 2026-12-24 — The sandbox runs under a podman machine VM
 

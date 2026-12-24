@@ -49,18 +49,22 @@ The first two run in your shell, the last two inside Claude Code. `doubleagent s
 machine, builds the sandbox image and saves your key to `~/.config/doubleagent/env`.
 
 What is checked: the packages named in the install command, not their dependencies. Runners such as `npx`,
-`uvx` and `pipx run` count as installs. Installs that name no package (`npm install`, `npm ci`, `pip install`
+`uvx` and `pipx run` count as installs, `npm create vite` checks `create-vite`, and `uv run --with X` checks X. Installs that name no package (`npm install`, `npm ci`, `pip install`
 alone) pass with no check and no message. Packages in a requirements or constraints file (`pip install -r/-c`) are
 not checked: Claude shows a note and does not ask. Things the hook cannot read or check make Claude ask: `pip
 install -e`, local paths, tarballs, URLs, git URLs, npm aliases, custom registries, and commands it cannot parse.
 
-Custom registries are found in the command's flags, in `NAME=value` settings in front of it, in the environment
+Custom registries are found in the command's flags, in `NAME=value` settings in front of it or exported earlier
+in the same command, in the environment
 (npm, pip and uv variables), in `.npmrc` in the session folder and your home folder, and in your pip config. Not
 read: an `.npmrc` in a folder the command `cd`s into or in a parent project folder, and uv's `uv.toml` or
 `[[tool.uv.index]]` settings.
 
 Set `DOUBLEAGENT_ON_MALICIOUS=deny` in `~/.config/doubleagent/env` to block Malicious installs even when you are
 there to answer. A custom `DOUBLEAGENT_HOME` must be set in your shell profile, not in that file.
+
+A check that runs out of time is not cleaned up when the hook exits: its temp folder and its containers and volumes
+in the VM stay. `podman --connection doubleagent system prune` clears them.
 
 The packages are real and may be malware. They run on your machine, inside the container, inside the VM. The check
 lowers the risk but is not a guarantee: malware can hide during the run, or talk the agents into Safe.

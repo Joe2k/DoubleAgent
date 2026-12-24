@@ -906,6 +906,12 @@ Four review rounds over the whole PR; each finding fixed with a test.
 - Requirements and constraints files give a note, not a question. `DOUBLEAGENT_ON_MALICIOUS=deny` blocks Malicious
   even when someone could answer. npm `18`, `4.x` and `>=1.2.3` resolve to the highest match. Setup refuses a data
   folder that holds anything but DoubleAgent's own entries.
+- Second review round. pnpm's `-w` takes no value. An install word whose packages a value flag swallowed is
+  reported. `npm/yarn/pnpm/bun create X` and `npm init X` check `create-X`; `pnpx` is a runner; `uv run --with X`
+  checks X; `export NAME=value` counts for later segments; pip's `-C` takes a value. The hook moves stdout to
+  stderr for the whole process and writes its JSON to a saved copy, so a lingering check cannot reach stdout.
+- A check that runs out of time is not cleaned up when the hook exits (temp folder, VM containers and volumes).
+  `podman --connection doubleagent system prune` clears the leftovers.
 
 ## 2026-12-24 — The sandbox runs under a podman machine VM
 

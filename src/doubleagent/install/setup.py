@@ -14,6 +14,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from dotenv import dotenv_values
 
@@ -46,6 +47,17 @@ NO_KEY = "No key entered. Run setup again and paste your OpenRouter API key."
 # A setting line the way dotenv reads it: optional `export`, spaces around `=`.
 SETTING = re.compile(r"\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=")
 
+UNREADABLE = (
+    "podman gave output setup cannot read: "
+    f"run `podman machine inspect {MACHINE}` to see it."
+)
+
+
+class Machine(NamedTuple):
+    state: str  # lower case, e.g. "running"
+    mounts: list[tuple[str, str]]  # (source, target) folders the VM shares
+
+
 Run = Callable[..., subprocess.CompletedProcess]
 
 
@@ -65,9 +77,10 @@ def setup(
     this_system = system()
     try:
         find_podman(this_system)
-        # Asked first so a typo costs seconds, not a finished image build.
-        key = choose_key(ask, replace_key)
         data = check_data_folder()
+        # Asked early so a typo costs seconds, not a finished image build.
+        key = choose_key(ask, replace_key)
+        create_data_folder(data)
         ensure_machine(run, data, this_system, has_kvm)
         connect_to_machine()
         build_image()
@@ -123,9 +136,12 @@ def check_data_folder() -> Path:
     exposes_secrets = any(path.is_relative_to(data) for path in protected)
     if exposes_secrets or (data / "pyproject.toml").exists():
         raise SetupError(NOT_DEDICATED.format(path=data))
+    return data
+
+
+def create_data_folder(data: Path) -> None:
     data.mkdir(parents=True, exist_ok=True)
     print(f"Data folder: {data}")
-    return data
 
 
 def ensure_machine(
@@ -133,15 +149,15 @@ def ensure_machine(
 ) -> None:
     if system == "Linux" and not has_kvm():
         raise SetupError(NO_KVM)
-    info = _inspect_machine(run)
-    if info is None:
+    machine = _inspect_machine(run)
+    if machine is None:
         # One volume replaces podman's default mount of the home folder.
         _podman(run, ["machine", "init", MACHINE, "--volume", f"{data}:{data}"])
         print(f"Created the {MACHINE} VM.")
         _start_machine(run)
         return
-    _require_only_data_mounted(info, data)
-    state = str(info.get("State", "")).lower()
+    _require_only_data_mounted(machine.mounts, data)
+    state = machine.state
     if state == "running":
         print(f"The {MACHINE} VM is running.")
     elif state == "stopped":
@@ -204,29 +220,42 @@ def check_test_package() -> None:
     print(f"Test check: {verdict.name} {verdict.version} is {verdict.label}.")
 
 
-def _inspect_machine(run: Run) -> dict | None:
-    """The machine's info, or None when it does not exist."""
+def _inspect_machine(run: Run) -> Machine | None:
+    """The machine's state and mounts, or None when it does not exist."""
     result = run(
         ["podman", "machine", "inspect", MACHINE], capture_output=True, text=True
     )
     if result.returncode == 0:
-        return json.loads(result.stdout)[0]
+        return _read_machine(result.stdout)
     listing = run(
         ["podman", "machine", "list", "--format", "json"],
         capture_output=True,
         text=True,
     )
-    if listing.returncode == 0:
-        names = [item["Name"].rstrip("*") for item in json.loads(listing.stdout)]
-        if MACHINE not in names:
-            return None
+    if listing.returncode == 0 and MACHINE not in _listed_names(listing.stdout):
+        return None
     raise SetupError(
         f"Could not inspect the {MACHINE} VM: {result.stderr.strip() or 'no error text'}"
     )
 
 
-def _require_only_data_mounted(info: dict, data: Path) -> None:
-    mounts = [(m["Source"], m["Target"]) for m in info.get("Mounts") or []]
+def _read_machine(text: str) -> Machine:
+    try:
+        info = json.loads(text)[0]
+        mounts = [(m["Source"], m["Target"]) for m in info.get("Mounts") or []]
+        return Machine(info["State"].lower(), mounts)
+    except (ValueError, LookupError, TypeError, AttributeError) as error:
+        raise SetupError(UNREADABLE) from error
+
+
+def _listed_names(text: str) -> list[str]:
+    try:
+        return [item["Name"].rstrip("*") for item in json.loads(text)]
+    except (ValueError, LookupError, TypeError, AttributeError) as error:
+        raise SetupError(UNREADABLE) from error
+
+
+def _require_only_data_mounted(mounts: list[tuple[str, str]], data: Path) -> None:
     if mounts != [(str(data), str(data))]:
         shared = ", ".join(source for source, _ in mounts) or "none"
         raise SetupError(

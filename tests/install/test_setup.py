@@ -20,7 +20,10 @@ class FakeRun:
     ("init", "start", "inspect") that exits 1.
     """
 
-    def __init__(self, data, machine="running", mounts=None, fail=None) -> None:
+    def __init__(
+        self, data, machine="running", mounts=None, fail=None, garbage=None
+    ) -> None:
+        self.garbage = garbage  # text podman prints instead of JSON
         self.data = str(data)
         self.machine = machine
         self.mounts = [(self.data, self.data)] if mounts is None else mounts
@@ -42,6 +45,8 @@ class FakeRun:
         return subprocess.CompletedProcess(argv, 0, stdout="")
 
     def _inspect(self, argv):
+        if self.garbage is not None:
+            return subprocess.CompletedProcess(argv, 0, stdout=self.garbage)
         if self.fail == "inspect":
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="boom")
         if self.machine is None:
@@ -153,6 +158,25 @@ def test_an_existing_machine_must_share_only_the_data_folder(world, capsys):
     assert "shares other folders" in capsys.readouterr().out
     assert go(FakeRun(world.data, mounts=[])) == 1
     assert go(FakeRun(world.data)) == 0
+
+
+@pytest.mark.parametrize(
+    "garbage", ["not json", "[]", "{}", '[{"State": 1, "Mounts": [{}]}]']
+)
+def test_unreadable_podman_output_is_a_plain_message(world, capsys, garbage):
+    assert go(FakeRun(world.data, garbage=garbage)) == 1
+    assert "podman machine inspect doubleagent" in capsys.readouterr().out
+
+
+def test_unreadable_machine_list_is_a_plain_message(world, capsys):
+    class BadList(FakeRun):
+        def __call__(self, argv, **kwargs):
+            if argv[2:3] == ["list"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="oops")
+            return super().__call__(argv, **kwargs)
+
+    assert go(BadList(world.data, machine=None)) == 1
+    assert "podman machine inspect doubleagent" in capsys.readouterr().out
 
 
 def test_without_kvm_on_linux_says_what_to_do(world, capsys):
@@ -342,7 +366,11 @@ def test_a_data_folder_that_is_not_dedicated_is_refused(
         (folder / "pyproject.toml").write_text("")
     monkeypatch.setenv("DOUBLEAGENT_HOME", str(folder))
     run = FakeRun(folder)
-    assert go(run) == 1
+
+    def never(prompt: str) -> str:
+        raise AssertionError("must not ask for the key first")
+
+    assert go(run, ask=never) == 1
     out = capsys.readouterr().out
     assert "must hold only DoubleAgent data" in out and "DOUBLEAGENT_HOME" in out
     assert run.calls == []

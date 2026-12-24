@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
 
+from doubleagent.runtime import load_env_files
 from doubleagent.sandbox import runner
 from doubleagent.sandbox.base import Sandbox
 from doubleagent.sandbox.fake import FakeSandbox
@@ -143,6 +144,10 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     args = parser.parse_args(argv)
+    if args.cmd != "setup":
+        # The user config holds CONTAINER_CONNECTION and DOUBLEAGENT_ARCH. Setup writes
+        # it, and loading it first would keep an old key over the one it just saved.
+        load_env_files()
     if args.cmd == "data":
         _data(parser, args)
         return

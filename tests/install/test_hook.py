@@ -1,6 +1,7 @@
 import io
 import json
 import subprocess
+import threading
 
 import pytest
 
@@ -107,7 +108,7 @@ def test_one_malicious_among_safe_ones_asks_and_lists_every_package():
     reason = _reason(result)
     assert "axios 1.0.0 looks safe" in reason
     assert "evil 1.0.0 Malicious" in reason
-    assert "lodash 1.0.0 looks safe" in reason
+    assert "did not check lodash" in reason
 
 
 def test_one_unchecked_among_safe_ones_asks():
@@ -305,7 +306,8 @@ def test_podman_down_raises_with_the_fix(judged, monkeypatch):
 
 
 @pytest.fixture
-def fresh_preflight():
+def fresh_preflight(monkeypatch):
+    monkeypatch.setenv("CONTAINER_CONNECTION", "doubleagent")
     hook._podman_problem.cache_clear()
     yield
     hook._podman_problem.cache_clear()
@@ -460,3 +462,92 @@ def test_no_verdict_and_no_rule_gets_a_plain_explanation(judged, monkeypatch):
     attempt = _attempt("Malicious").model_copy(update={"verdict": None})
     monkeypatch.setattr(hook.check, "judge", lambda *a, **k: [attempt])
     assert hook.check_package(SPEC).explanation == "No explanation was given."
+
+
+# final review fixes
+
+
+def test_the_preflight_refuses_any_podman_but_our_own_vm(fresh_preflight, monkeypatch):
+    monkeypatch.setattr(hook.subprocess, "run", lambda *a, **k: pytest.fail("ran"))
+    for connection in ("", "podman-machine-default"):
+        monkeypatch.setenv("CONTAINER_CONNECTION", connection)
+        hook._podman_problem.cache_clear()
+        problem = hook._podman_problem() or ""
+        assert "DoubleAgent only checks packages in its own VM" in problem
+        assert "doubleagent setup" in problem
+    monkeypatch.delenv("CONTAINER_CONNECTION")
+    hook._podman_problem.cache_clear()
+    assert "its own VM" in (hook._podman_problem() or "")
+
+
+def test_the_preflight_accepts_our_own_vm(fresh_preflight, monkeypatch):
+    monkeypatch.setattr(hook.subprocess, "run", lambda *a, **k: None)
+    assert hook._podman_problem() is None
+
+
+def test_a_missing_podman_binary_says_to_install_it(fresh_preflight, monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("podman")
+
+    monkeypatch.setattr(hook.subprocess, "run", missing)
+    problem = hook._podman_problem() or ""
+    assert "podman is not installed or not on PATH" in problem
+    assert "not running" not in problem
+
+
+@pytest.fixture
+def stuck():
+    """A check that never ends until the test is over; its worker thread is a daemon."""
+    release = threading.Event()
+
+    def check(spec):
+        if spec.name == "slow":
+            release.wait()
+        return _verdict(spec.name, "1.0.0", "Safe", spec.ecosystem)
+
+    yield check
+    release.set()
+
+
+def test_a_slow_check_runs_out_of_time_and_names_the_rest(stuck):
+    result = _decide("npm i axios slow lodash ./local", stuck, budget_s=0.05)
+    assert _decision(result) == "ask"
+    reason = _reason(result)
+    assert "axios 1.0.0 looks safe" in reason
+    assert "DoubleAgent ran out of time checking slow" in reason
+    assert "ran out of time before checking lodash, ./local" in reason
+
+
+def test_a_slow_check_is_only_a_note_when_unattended(stuck):
+    result = _decide("npm i slow", stuck, budget_s=0.05, has_terminal=lambda: False)
+    assert list(result) == ["systemMessage"]
+    assert "ran out of time checking slow" in result["systemMessage"]
+
+
+def test_a_malicious_found_before_time_ran_out_still_asks():
+    ticks = iter([0, 0, 1000])
+    result = _decide(
+        "npm i evil axios", _by_name(evil="Malicious"), now=lambda: next(ticks)
+    )
+    assert _decision(result) == "ask"
+    assert "evil 1.0.0 Malicious" in _reason(result)
+    assert "ran out of time before checking axios" in _reason(result)
+
+
+def test_no_check_starts_after_a_malicious_verdict():
+    checked = []
+
+    def check(spec):
+        checked.append(spec.name)
+        return _verdict(
+            spec.name, "1.0.0", "Malicious" if spec.name == "evil" else "Safe"
+        )
+
+    result = _decide("npm i axios evil lodash ./local", check)
+    assert checked == ["axios", "evil"]
+    reason = _reason(result)
+    assert (
+        "DoubleAgent did not check lodash: it stops at the first Malicious package"
+        in reason
+    )
+    assert "could not check ./local" in reason

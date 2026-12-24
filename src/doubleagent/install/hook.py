@@ -11,15 +11,17 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Generator
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from doubleagent import check, runtime
-from doubleagent.install import cache, commands, registry
+from doubleagent.install import cache, commands, registry, setup
 from doubleagent.install.commands import Unchecked
 from doubleagent.install.registry import PackageSpec
 from doubleagent.sandbox import runner
@@ -27,6 +29,10 @@ from doubleagent.schemas import Attempt, Sample
 
 BUDGET_S = 270
 PODMAN_FIX = "podman machine start doubleagent"
+NOT_OUR_VM = "DoubleAgent only checks packages in its own VM. Run `doubleagent setup`."
+NO_PODMAN = (
+    "podman is not installed or not on PATH — install it, then run `doubleagent setup`"
+)
 MAX_EXPLANATION = 200
 MAX_CLAIMS = 3
 MAX_ERROR = 160
@@ -47,6 +53,10 @@ class PodmanUnavailable(Exception):
 
 class NoVerdict(Exception):
     """The agents gave no verdict for the package."""
+
+
+class OutOfTime(Exception):
+    """A package check did not finish within the hook's time budget."""
 
 
 def main() -> None:
@@ -112,21 +122,45 @@ def _check_all(
     now: Callable[[], float],
     budget_s: float,
 ) -> list[PackageResult]:
-    """One result per target, in order; stops asking the sandbox when time runs out."""
-    start = now()
+    """One result per target, in order. Checks stop when time runs out or at a Malicious one."""
+    deadline = now() + budget_s
     results: list[PackageResult] = []
     for position, target in enumerate(found):
-        if now() - start > budget_s:
-            remaining = ", ".join(_target_text(t) for t in found[position:])
-            results.append(
-                PackageResult(
-                    "problem",
-                    f"DoubleAgent ran out of time before checking {remaining}",
-                )
-            )
+        seconds_left = deadline - now()
+        if seconds_left <= 0:
+            results.append(_out_of_time_before(found[position:]))
             break
-        results.append(_check_one(target, check_package))
+        if isinstance(target, PackageSpec) and _has_malicious(results):
+            results.append(_stopped_at_malicious(target))
+            continue
+        check = functools.partial(_check_one, target, check_package)
+        try:
+            results.append(_call_with_deadline(check, seconds_left))
+        except OutOfTime:
+            line = f"DoubleAgent ran out of time checking {_target_text(target)}"
+            results.append(PackageResult("problem", line))
+            if found[position + 1 :]:
+                results.append(_out_of_time_before(found[position + 1 :]))
+            break
     return results
+
+
+def _has_malicious(results: list[PackageResult]) -> bool:
+    return any(result.severity == "malicious" for result in results)
+
+
+def _stopped_at_malicious(spec: PackageSpec) -> PackageResult:
+    return PackageResult(
+        "problem",
+        f"DoubleAgent did not check {spec.name}: it stops at the first Malicious package",
+    )
+
+
+def _out_of_time_before(targets: list[PackageSpec | Unchecked]) -> PackageResult:
+    names = ", ".join(_target_text(target) for target in targets)
+    return PackageResult(
+        "problem", f"DoubleAgent ran out of time before checking {names}"
+    )
 
 
 def _check_one(
@@ -143,6 +177,27 @@ def _check_one(
     if verdict.label == "Malicious":
         return PackageResult("malicious", _malicious_line(verdict))
     return PackageResult("safe", _safe_line(verdict))
+
+
+def _call_with_deadline[T](work: Callable[[], T], seconds: float) -> T:
+    """work()'s result, or OutOfTime after `seconds`.
+
+    The work runs in a daemon thread, so one that is still running cannot keep
+    the hook from exiting.
+    """
+    future: Future[T] = Future()
+    threading.Thread(target=_settle, args=(future, work), daemon=True).start()
+    done, _ = wait([future], timeout=seconds)
+    if not done:
+        raise OutOfTime
+    return future.result()
+
+
+def _settle[T](future: Future[T], work: Callable[[], T]) -> None:
+    try:
+        future.set_result(work())
+    except Exception as error:  # noqa: BLE001 - handed to the waiting thread
+        future.set_exception(error)
 
 
 def unattended(event: dict, has_terminal: Callable[[], bool]) -> bool:
@@ -245,8 +300,13 @@ def check_package(spec: PackageSpec) -> cache.CachedVerdict:
 @functools.cache
 def _podman_problem() -> str | None:
     """Why podman is not usable, or None. Asked once per process."""
+    # Without our VM, podman would run the package on this machine itself.
+    if os.environ.get("CONTAINER_CONNECTION") != setup.MACHINE:
+        return NOT_OUR_VM
     try:
         subprocess.run(["podman", "info"], capture_output=True, timeout=10, check=True)
+    except FileNotFoundError:
+        return NO_PODMAN
     except OSError, subprocess.SubprocessError:
         return f"podman is not running. Start it with: {PODMAN_FIX}"
     return None

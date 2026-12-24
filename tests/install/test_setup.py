@@ -525,3 +525,16 @@ def test_the_setup_command_passes_its_flags(monkeypatch):
         cli.main(["setup", "--skip-test", "--replace-key"])
     assert exit_info.value.code == 0
     assert seen == {"replace_key": True, "skip_test": True}
+
+
+def test_every_command_but_setup_loads_the_user_config_first(monkeypatch):
+    events = []
+    monkeypatch.setattr(cli, "load_env_files", lambda: events.append("config"))
+    monkeypatch.setattr(cli, "_cache_clear", lambda: events.append("command"))
+    cli.main(["cache", "clear"])
+    assert events == ["config", "command"]
+    events.clear()
+    monkeypatch.setattr(setup, "setup", lambda **kwargs: 0)
+    with pytest.raises(SystemExit):
+        cli.main(["setup"])
+    assert events == []

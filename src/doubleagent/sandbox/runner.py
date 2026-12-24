@@ -19,16 +19,19 @@ from doubleagent.schemas import PhaseResult, RunParams, Sample
 
 
 def data_home(repo: Path = Path(__file__).parents[3]) -> Path:
-    if os.environ.get("DOUBLEAGENT_HOME"):
-        return Path(os.environ["DOUBLEAGENT_HOME"])
+    """Use DOUBLEAGENT_HOME, else the repo if a pyproject.toml sits beside the package (a checkout), else the user cache."""
+    home = os.environ.get("DOUBLEAGENT_HOME")
+    if home:
+        return Path(home)
     if (repo / "pyproject.toml").exists():
         return repo
     cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     return cache_root / "doubleagent"
 
 
-SAMPLES = data_home() / "data" / "samples"
-RUNS = data_home() / "runs" / "sandbox"
+_HOME = data_home()
+SAMPLES = _HOME / "data" / "samples"
+RUNS = _HOME / "runs" / "sandbox"
 DEPS = RUNS.parent / "deps"
 _IMAGE = "localhost/doubleagent-target:latest"
 _MAX_ARTIFACT = 96 * 1024 * 1024

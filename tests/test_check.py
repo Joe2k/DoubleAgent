@@ -287,6 +287,28 @@ def test_judge_prints_the_verdicts_to_the_given_stream(monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_check_temp_folder_is_in_the_scratch_dir(monkeypatch, tmp_path):
+    from io import StringIO
+
+    from doubleagent import check
+
+    scratch = tmp_path / "shared" / "tmp"
+    scratch.mkdir(parents=True)
+    monkeypatch.setattr(check, "scratch_dir", lambda: scratch)
+    seen = []
+
+    async def work(*args, **kwargs):
+        seen.append(kwargs["runs_dir"])
+        return [_attempt()]
+
+    _stub_judging(monkeypatch, work)
+    check.judge(
+        [_sample("npm/ppt-creator-1.0.0")], "specialists", 0.5, True, StringIO()
+    )
+    assert seen[0].parent == scratch
+    assert not seen[0].exists()
+
+
 def test_the_budget_stop_line_comes_after_the_verdicts(monkeypatch):
     from io import StringIO
 

@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,15 +14,33 @@ from doubleagent.sandbox import podman
 MACHINE_CMD = ["podman", "machine"]
 
 
+def _mount(source: str, target: str) -> dict:
+    return {
+        "Source": source,
+        "Target": target,
+        "Type": "virtiofs",
+        "ReadOnly": False,
+        "Tag": "vol0",
+    }
+
+
 class FakeRun:
     """Records each command. `machine` is None (missing), or the state to report.
 
-    `mounts` default to the one right mount; `fail` names a machine subcommand
+    `mounts` default to the one right mount and are written to the machine's config
+    file, as podman does (inspect itself does not print them); `config_text`
+    replaces that file's text. `fail` names a machine subcommand
     ("init", "start", "inspect") that exits 1.
     """
 
     def __init__(
-        self, data, machine="running", mounts=None, fail=None, garbage=None
+        self,
+        data,
+        machine="running",
+        mounts=None,
+        fail=None,
+        garbage=None,
+        config_text=None,
     ) -> None:
         self.garbage = garbage  # text podman prints instead of JSON
         self.data = str(data)
@@ -29,6 +48,11 @@ class FakeRun:
         self.mounts = [(self.data, self.data)] if mounts is None else mounts
         self.fail = fail
         self.calls: list[list[str]] = []
+        self.config_dir = Path(data).parent / "machine-config"
+        self.config_dir.mkdir(exist_ok=True)
+        if config_text is None:
+            config_text = json.dumps({"Mounts": [_mount(s, t) for s, t in self.mounts]})
+        (self.config_dir / "doubleagent.json").write_text(config_text)
 
     def __call__(
         self, argv: list[str], **kwargs: object
@@ -51,8 +75,13 @@ class FakeRun:
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="boom")
         if self.machine is None:
             return subprocess.CompletedProcess(argv, 125, stdout="", stderr="not found")
-        mounts = [{"Source": s, "Target": t} for s, t in self.mounts]
-        info = [{"State": self.machine, "Mounts": mounts}]
+        info = [
+            {
+                "ConfigDir": {"Path": str(self.config_dir)},
+                "Name": "doubleagent",
+                "State": self.machine,
+            }
+        ]
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(info))
 
     def machine_commands(self) -> list[str]:
@@ -160,8 +189,52 @@ def test_an_existing_machine_must_share_only_the_data_folder(world, capsys):
     assert go(FakeRun(world.data)) == 0
 
 
+def test_mounts_are_read_from_the_machine_config_file(world):
+    run = FakeRun(world.data)
+    assert "Mounts" not in run._inspect(["podman"]).stdout
+    assert go(run) == 0
+
+
+def test_default_home_mounts_in_the_config_file_are_refused(world, capsys):
+    mounts = [
+        ("/Users", "/Users"),
+        ("/private", "/private"),
+        ("/var/folders", "/var/folders"),
+    ]
+    assert go(FakeRun(world.data, mounts=mounts)) == 1
+    out = capsys.readouterr().out
+    assert "shares other folders" in out and "/Users" in out
+    assert "podman machine rm doubleagent" in out
+
+
+@pytest.mark.parametrize("config_text", ["{}", '{"Mounts": null}'])
+def test_missing_or_null_mounts_are_refused(world, capsys, config_text):
+    assert go(FakeRun(world.data, config_text=config_text)) == 1
+    assert "shares other folders (none)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("config_text", ["not json", '{"Mounts": [{}]}'])
+def test_unreadable_machine_config_is_a_plain_error(world, capsys, config_text):
+    assert go(FakeRun(world.data, config_text=config_text)) == 1
+    assert "podman machine inspect doubleagent" in capsys.readouterr().out
+
+
+def test_a_missing_machine_config_file_is_a_plain_error(world, capsys):
+    run = FakeRun(world.data)
+    (run.config_dir / "doubleagent.json").unlink()
+    assert go(run) == 1
+    assert "podman machine inspect doubleagent" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
-    "garbage", ["not json", "[]", "{}", '[{"State": 1, "Mounts": [{}]}]']
+    "garbage",
+    [
+        "not json",
+        "[]",
+        "{}",
+        '[{"State": 1, "Name": "doubleagent", "ConfigDir": {"Path": "/x"}}]',
+        '[{"State": "stopped"}]',
+    ],
 )
 def test_unreadable_podman_output_is_a_plain_message(world, capsys, garbage):
     assert go(FakeRun(world.data, garbage=garbage)) == 1

@@ -242,10 +242,17 @@ def _inspect_machine(run: Run) -> Machine | None:
 def _read_machine(text: str) -> Machine:
     try:
         info = json.loads(text)[0]
-        mounts = [(m["Source"], m["Target"]) for m in info.get("Mounts") or []]
-        return Machine(info["State"].lower(), mounts)
-    except (ValueError, LookupError, TypeError, AttributeError) as error:
+        state = info["State"].lower()
+        config = Path(info["ConfigDir"]["Path"]) / f"{info['Name']}.json"
+        return Machine(state, _read_mounts(config))
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
         raise SetupError(UNREADABLE) from error
+
+
+def _read_mounts(config: Path) -> list[tuple[str, str]]:
+    """`podman machine inspect` does not print the mounts; the machine's config file does."""
+    mounts = json.loads(config.read_text()).get("Mounts") or []
+    return [(m["Source"], m["Target"]) for m in mounts]
 
 
 def _listed_names(text: str) -> list[str]:

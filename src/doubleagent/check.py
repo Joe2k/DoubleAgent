@@ -32,6 +32,7 @@ from doubleagent.install import registry
 from doubleagent.runtime import Runtime
 from doubleagent.sandbox import runner
 from doubleagent.sandbox.base import MAX_READ_LINES, Sandbox
+from doubleagent.sandbox.paths import scratch_dir
 from doubleagent.sandbox.real import RealSandbox
 from doubleagent.schemas import (
     Attempt,
@@ -329,7 +330,7 @@ def judge(
         return (valid, *rest)
 
     cache = runner.RUNS
-    with tempfile.TemporaryDirectory(prefix="da-check-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="da-check-", dir=scratch_dir()) as tmp:
         work_dir = Path(tmp)
         if fresh:  # an empty run cache: the sandbox really runs
             runner.RUNS = work_dir / "sandbox"

@@ -141,6 +141,24 @@ CASES = [
         "sudo echo npm install x",
         [Unchecked("sudo echo npm install x", "could not read this command")],
     ),
+    ("env -S 'npm i x'", [npm("x")]),
+    ("env -S'npm i x'", [npm("x")]),
+    ("env --split-string='npm i x'", [npm("x")]),
+    ("env --split-string 'npm i x'", [npm("x")]),
+    ("env -S 'npm i' x", [npm("x")]),
+    ("env -i -S'npm i x'", [npm("x")]),
+    ("env -iS 'npm i x'", [npm("x")]),
+    ("sudo env -S 'pip install y'", [pypi("y")]),
+    (
+        'env -S "npm i \'x"',
+        [Unchecked('env -S "npm i \'x"', "could not read this command")],
+    ),
+    (
+        "sudo --weird 'npm i x'",
+        [Unchecked("sudo --weird 'npm i x'", "could not read this command")],
+    ),
+    ("echo npm install x", []),
+    ('echo "npm install x"', []),
 ]
 
 

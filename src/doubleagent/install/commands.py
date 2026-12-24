@@ -140,21 +140,25 @@ def _scan(command: str) -> list[_Install | Unchecked]:
             found.append(Unchecked(line, UNREADABLE_COMMAND))
             continue
         try:
-            segments = _split_segments(line)
-        except ValueError:
+            for words in _split_segments(line):
+                found.extend(_scan_words(words))
+        except ValueError:  # an unclosed quote, also inside an env -S string
             found.append(Unchecked(line, UNREADABLE_COMMAND))
-            continue
-        for words in segments:
-            found.extend(_scan_words(words))
     return found
 
 
 def _scan_words(words: list[str]) -> list[_Install | Unchecked]:
     stripped = _strip_prefixes(words)
     found = _scan_segment(stripped)
-    if not found and words and words[0] in WRAPPERS and INSTALLER_NAMES & set(stripped):
+    if not found and words and words[0] in WRAPPERS and _mentions_installer(stripped):
         return [Unchecked(shlex.join(words), UNREADABLE_COMMAND)]
     return found
+
+
+def _mentions_installer(words: list[str]) -> bool:
+    """Whether an installer is named by a word, or inside one as in a quoted command."""
+    parts = {part for word in words for part in word.split()}
+    return bool(INSTALLER_NAMES & parts)
 
 
 def _scan_segment(words: list[str]) -> list[_Install | Unchecked]:
@@ -194,8 +198,36 @@ def _is_operator(token: str, punctuation: str) -> bool:
 def _strip_prefixes(words: list[str]) -> list[str]:
     while words and (words[0] in COMMAND_PREFIXES or ASSIGNMENT.match(words[0])):
         prefix, words = words[0], words[1:]
+        if prefix == "env":
+            words = _expand_split_string(words)
         words = _skip_flags(words, PREFIX_VALUE_FLAGS.get(prefix, set()))
     return words
+
+
+def _expand_split_string(words: list[str]) -> list[str]:
+    """env -S STRING runs the words of STRING, then the words after it."""
+    for position, flag in enumerate(words):
+        if not flag.startswith("-"):
+            break
+        split = _split_string(flag, words[position + 1 :])
+        if split is not None:
+            return split
+    return words
+
+
+def _split_string(flag: str, rest: list[str]) -> list[str] | None:
+    """What env runs if flag is -S (alone, in a cluster, or joined to its string) or --split-string."""
+    if flag.startswith("--"):
+        name, _, string = flag.partition("=")
+        if name != "--split-string":
+            return None
+    elif "S" in flag:
+        string = flag.partition("S")[2]
+    else:
+        return None
+    if not string and rest:
+        string, rest = rest[0], rest[1:]
+    return shlex.split(string) + rest
 
 
 def _skip_flags(words: list[str], value_flags: set[str]) -> list[str]:
